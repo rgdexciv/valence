@@ -4,11 +4,19 @@ const DB = "valence";
 const KV = "kv";
 const LIB = "library";
 
+export interface Title {
+  name: string;
+  formula: string;
+  /** R/S and E/Z labels once the molecule has settled. */
+  stereo?: string;
+}
+
 export interface SavedWorkspace {
   flat: boolean;
   /** SMILES for a 2D sketch, MOL text (with coordinates) for a 3D model. */
   data: string;
   savedAt: number;
+  title?: Title;
 }
 
 export interface CustomElement {

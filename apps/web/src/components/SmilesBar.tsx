@@ -39,7 +39,7 @@ export function SmilesBar() {
   };
 
   return (
-    <footer style={{ "--d": "180ms" } as React.CSSProperties} className="glass enter absolute bottom-3 left-3 right-3 z-20 flex h-[52px] items-center gap-2 px-3">
+    <footer className="dock z-40 flex items-center gap-1 border-t pl-4 pr-2">
       <label htmlFor="smiles" className="label shrink-0">
         SMILES
       </label>
@@ -52,7 +52,7 @@ export function SmilesBar() {
       >
         <input
           id="smiles"
-          className="field num !min-h-9 text-[13.5px]"
+          className="field code !min-h-9 !border-transparent !bg-transparent text-[13.5px]"
           value={latticeOn ? "" : value}
           disabled={latticeOn}
           placeholder={latticeOn ? "Lattice mode" : "Paste a SMILES string and press Enter, e.g. CC(=O)Oc1ccccc1C(=O)O"}

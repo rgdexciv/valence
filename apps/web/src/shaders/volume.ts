@@ -39,7 +39,7 @@ vec2 boxHit(vec3 ro, vec3 rd) {
 
 // grid nodes sit on the box corners; texels are cell-centred
 vec4 field(vec3 p) {
-  return texture(uVol, ((p + 0.5) * (uDim - 1.0) + 0.5) / uDim);
+  return textureLod(uVol, ((p + 0.5) * (uDim - 1.0) + 0.5) / uDim, 0.0);
 }
 
 void main() {
@@ -84,14 +84,15 @@ void main() {
         );
         vec3 n = -normalize(g + 1e-6);
         vec4 sq = field(q);
-        vec3 base = mix(sq.rgb / max(sq.a, 1e-4), vec3(1.0), 0.1);
+        vec3 base = sq.rgb / max(sq.a, 1e-4);
         vec3 v = -rd;
         vec3 l = normalize(v + vec3(0.25, 0.35, 0.5));
         float diff = max(dot(n, l), 0.0);
         float fres = pow(1.0 - max(dot(n, v), 0.0), 2.2);
         float spec = pow(max(dot(n, normalize(l + v)), 0.0), 64.0);
-        vec3 col = base * (0.22 + 0.7 * diff) + mix(base, vec3(1.0), 0.4) * fres * 0.9 + vec3(spec) * 0.4;
-        float a = clamp(0.42 + fres * 0.5, 0.0, 0.94);
+        // smoked glass: dark face-on so the skeleton reads through, lit along the outline
+        vec3 col = base * (0.05 + 0.20 * diff) + mix(base, vec3(1.0), 0.25) * fres * 0.75 + vec3(spec) * 0.35;
+        float a = clamp(0.46 + fres * 0.5, 0.0, 0.96);
         acc = col * a;
         alpha = a;
         break;
@@ -113,13 +114,15 @@ void main() {
     t += dt;
   }
   if (alpha < 0.003) discard;
-  gl_FragColor = vec4(acc, alpha);
-  #include <tonemapping_fragment>
+  // encode the colour itself, then premultiply: encoding a premultiplied value turns thin
+  // fog milky
+  gl_FragColor = vec4(min(acc / alpha, vec3(1.0)), 1.0);
   #include <colorspace_fragment>
+  gl_FragColor *= alpha;
 }
 `;
 
-// Drafting grid under the sketch: thin cell lines, a brighter line every four cells,
+// Drafting grid under the sketch: one dot per bond length, a stronger one every fourth,
 // fading out with distance so the plane has no visible edge.
 export const gridVert = /* glsl */ `
 varying vec2 vXY;
@@ -138,17 +141,18 @@ uniform vec2 uCentre;
 
 varying vec2 vXY;
 
-float lines(vec2 g) {
-  vec2 f = abs(fract(g - 0.5) - 0.5) / max(fwidth(g), vec2(1e-5));
-  return 1.0 - min(min(f.x, f.y), 1.0);
+// a round dot of constant pixel size at every integer point of g
+float dots(vec2 g, float px) {
+  vec2 f = (fract(g - 0.5) - 0.5) / max(fwidth(g), vec2(1e-5));
+  return 1.0 - smoothstep(px - 0.5, px + 0.5, length(f));
 }
 
 void main() {
-  float minor = lines(vXY / uCell);
-  float major = lines(vXY / (uCell * 4.0));
+  float minor = dots(vXY / uCell, 0.9);
+  float major = dots(vXY / (uCell * 4.0), 1.5);
   vec2 d = vXY - uCentre;
   float fade = exp(-dot(d, d) / 900.0);
-  float a = (minor * 0.16 + major * 0.34) * fade * uOpacity;
+  float a = max(minor * 0.34, major * 0.62) * fade * uOpacity;
   if (a < 0.003) discard;
   gl_FragColor = vec4(uColor, a);
 }

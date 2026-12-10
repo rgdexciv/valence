@@ -1,18 +1,19 @@
 "use client";
 
-import type { DragEvent } from "react";
+import { type DragEvent, useState } from "react";
 import type { Armed, Tool } from "@/canvas/scene";
 import { FRAGMENTS, QUICK_ELEMENTS, RINGS } from "@/lib/fragments";
+import { cpk } from "@/lib/swatch";
 import { newSketch, setArmed, setPanel, setRing, setTool, useWorkspace } from "@/store/workspace";
-import { Icon, Section, swatch } from "./ui";
+import { Formula, Icon, Section } from "./ui";
 
-const TOOLS: { id: Tool; label: string; icon: () => React.JSX.Element; flat: boolean; model: boolean }[] = [
-  { id: "select", label: "Move", icon: Icon.select, flat: true, model: true },
-  { id: "build", label: "Build", icon: Icon.build, flat: true, model: true },
+const TOOLS: { id: Tool; label: string; key?: string; icon: () => React.JSX.Element; flat: boolean; model: boolean }[] = [
+  { id: "select", label: "Move", key: "V", icon: Icon.select, flat: true, model: true },
+  { id: "build", label: "Build", key: "B", icon: Icon.build, flat: true, model: true },
   { id: "ring", label: "Ring", icon: Icon.ring, flat: true, model: false },
-  { id: "twist", label: "Twist", icon: Icon.twist, flat: false, model: true },
-  { id: "arrow", label: "Arrow", icon: Icon.arrow, flat: false, model: true },
-  { id: "erase", label: "Erase", icon: Icon.erase, flat: true, model: true },
+  { id: "twist", label: "Twist", key: "T", icon: Icon.twist, flat: false, model: true },
+  { id: "arrow", label: "Arrow", key: "A", icon: Icon.arrow, flat: false, model: true },
+  { id: "erase", label: "Erase", key: "E", icon: Icon.erase, flat: true, model: true },
 ];
 
 const HINTS: Record<Tool, [string, string]> = {
@@ -32,6 +33,40 @@ function dragStart(e: DragEvent, armed: Armed) {
   e.dataTransfer.effectAllowed = "copy";
 }
 
+function Tools({ ids }: { ids: boolean }) {
+  const flat = useWorkspace((s) => s.flat);
+  const tool = useWorkspace((s) => s.tool);
+  return TOOLS.map((t) => {
+    const usable = flat ? t.flat : t.model;
+    return (
+      <button
+        key={t.id}
+        className="tool"
+        data-on={tool === t.id}
+        aria-pressed={tool === t.id}
+        title={usable ? `${t.label}${t.key ? ` (${t.key})` : ""}` : HINTS[t.id][flat ? 0 : 1]}
+        disabled={!usable}
+        onClick={() => setTool(t.id)}
+        data-testid={ids ? `tool-${t.id}` : undefined}
+      >
+        <t.icon />
+        {t.label}
+      </button>
+    );
+  });
+}
+
+/** Tool rail: always at hand from tablet width up. Phones get the same tools in the palette. */
+export function ToolRail() {
+  const hidden = useWorkspace((s) => s.latticeOn);
+  if (hidden) return null;
+  return (
+    <div role="toolbar" aria-label="Tools" aria-orientation="vertical" className="dock z-10 flex w-[68px] shrink-0 flex-col items-center gap-1 border-r py-2 max-md:hidden">
+      <Tools ids />
+    </div>
+  );
+}
+
 export function Dock() {
   const flat = useWorkspace((s) => s.flat);
   const tool = useWorkspace((s) => s.tool);
@@ -39,8 +74,9 @@ export function Dock() {
   const ring = useWorkspace((s) => s.ring);
   const elements = useWorkspace((s) => s.elements);
   const open = useWorkspace((s) => s.dockOpen);
-  const panel = useWorkspace((s) => s.panel);
+  const focus = useWorkspace((s) => s.focus);
   const latticeOn = useWorkspace((s) => s.latticeOn);
+  const [group, setGroup] = useState(0);
   if (latticeOn) return null;
 
   const quick = [...QUICK_ELEMENTS.map((z) => elements.find((e) => e.z === z)), ...elements.filter((e) => e.custom)].filter((e) => e !== undefined);
@@ -48,76 +84,52 @@ export function Dock() {
   return (
     <aside
       aria-label="Tools, elements and fragments"
-      style={{ "--d": "60ms" } as React.CSSProperties}
-      className={`glass enter absolute z-10 flex-col lg:bottom-[76px] lg:left-3 lg:top-[76px] lg:flex lg:w-[268px] max-lg:inset-x-3 max-lg:bottom-[76px] max-lg:max-h-[56vh] ${open ? "flex" : "hidden"}`}
+      className={`dock z-10 flex-col max-xl:absolute max-xl:bottom-0 max-xl:z-30 max-xl:border-t max-md:inset-x-0 max-md:max-h-[62%] md:max-xl:left-[68px] md:max-xl:top-0 md:max-xl:border-t-0 md:w-[264px] md:shrink-0 md:border-r ${open ? "max-xl:flex" : "max-xl:hidden"} ${focus ? "xl:hidden" : "xl:flex"}`}
     >
-      <div className="px-3 pb-2 pt-3">
-        <div className="grid grid-cols-6 gap-1" role="toolbar" aria-label="Tools">
-          {TOOLS.map((t) => {
-            const usable = flat ? t.flat : t.model;
-            return (
-              <button
-                key={t.id}
-                className="ctl !h-10 !px-0"
-                data-on={tool === t.id}
-                aria-pressed={tool === t.id}
-                aria-label={t.label}
-                title={usable ? t.label : `${t.label}: ${HINTS[t.id][flat ? 0 : 1]}`}
-                disabled={!usable}
-                onClick={() => setTool(t.id)}
-                data-testid={`tool-${t.id}`}
-              >
-                <t.icon />
-              </button>
-            );
-          })}
-        </div>
-        <p className="mt-2 min-h-[54px] text-[12.5px] leading-[1.4] text-ink-2">
-          <span className="font-semibold text-ink">{TOOLS.find((t) => t.id === tool)?.label}. </span>
-          {HINTS[tool][flat ? 0 : 1]}
-        </p>
-        <button className="ctl ctl-quiet mt-1 w-full sm:hidden" onClick={newSketch}>
-          <Icon.plus />
-          New sketch
-        </button>
+      <div className="flex justify-between border-b border-line px-3 py-2 md:hidden" role="toolbar" aria-label="Tools">
+        <Tools ids={false} />
       </div>
-
       <div className="scroll min-h-0 flex-1">
-        <Section
-          title="Elements"
-          action={
-            <button className="ctl !min-h-7 !px-2 text-[12px]" data-on={panel === "table"} onClick={() => setPanel("table")} data-testid="open-table">
-              <Icon.table />
-              Periodic table
-            </button>
-          }
-        >
-          <div className="grid grid-cols-6 gap-1">
+        <section className="px-4 py-4">
+          <h2 className="text-[15px] font-bold tracking-[-0.01em]">{TOOLS.find((t) => t.id === tool)?.label}</h2>
+          <p className="mt-1 min-h-[54px] text-[12.5px] leading-[1.45] text-ink-2">{HINTS[tool][flat ? 0 : 1]}</p>
+          <button className="ctl ctl-quiet mt-2 w-full sm:hidden" onClick={newSketch}>
+            <Icon.plus />
+            New sketch
+          </button>
+        </section>
+
+        <Section title="Elements">
+          <div className="grid grid-cols-4 gap-1">
             {quick.map((e) => {
               const on = armed.kind === "element" && armed.z === e.z && tool === "build";
               return (
                 <button
                   key={e.z}
-                  className="cell h-10 text-[14px]"
-                  style={{ "--cell": swatch(e.color) } as React.CSSProperties}
+                  className="cell h-9 text-[13.5px]"
                   data-on={on}
                   aria-pressed={on}
-                  title={e.name}
+                  title={`${e.name}. Click, or drag it onto an atom.`}
                   aria-label={e.name}
                   draggable
                   onDragStart={(ev) => dragStart(ev, { kind: "element", z: e.z })}
                   onClick={() => setArmed({ kind: "element", z: e.z })}
                   data-testid={`el-${e.sym}`}
                 >
+                  <span className="ball" style={{ "--ball": cpk(e.color) } as React.CSSProperties} />
                   {e.sym}
                 </button>
               );
             })}
           </div>
-          <button className="ctl mt-2 w-full !justify-start text-[12.5px]" onClick={() => setPanel("custom")} data-testid="open-custom">
-            <Icon.plus />
-            Define a custom element
-          </button>
+          <div className="mt-2 grid grid-cols-2 gap-1">
+            <button className="ctl ctl-quiet !px-1 text-[12.5px]" onClick={() => setPanel("table")} data-testid="open-table">
+              All elements
+            </button>
+            <button className="ctl ctl-quiet !px-1 text-[12.5px]" onClick={() => setPanel("custom")} data-testid="open-custom">
+              Invent one
+            </button>
+          </div>
         </Section>
 
         {flat && (
@@ -126,7 +138,7 @@ export function Dock() {
               {RINGS.map((r) => {
                 const on = tool === "ring" && ring.n === r.n && ring.aromatic === r.aromatic;
                 return (
-                  <button key={r.name} className="cell h-10" data-on={on} aria-pressed={on} title={r.name} aria-label={r.name} onClick={() => setRing(r.n, r.aromatic)} data-testid={`ring-${r.n}${r.aromatic ? "a" : ""}`}>
+                  <button key={r.name} className="cell h-9" data-on={on} aria-pressed={on} title={r.name} aria-label={r.name} onClick={() => setRing(r.n, r.aromatic)} data-testid={`ring-${r.n}${r.aromatic ? "a" : ""}`}>
                     <RingGlyph n={r.n} aromatic={r.aromatic} />
                   </button>
                 );
@@ -135,30 +147,39 @@ export function Dock() {
           </Section>
         )}
 
-        {FRAGMENTS.map((g) => (
-          <Section key={g.group} title={g.group}>
-            <div className="flex flex-wrap gap-1">
-              {g.items.map((f) => {
-                const on = armed.kind === "fragment" && armed.smiles === f.smiles && tool === "build";
-                return (
+        <Section title="Groups">
+          <div className="mb-2 flex gap-0.5" role="tablist" aria-label="Kind of group">
+            {FRAGMENTS.map((g, i) => (
+              <button key={g.group} role="tab" aria-selected={group === i} className="ctl !min-h-8 flex-1 !px-1 text-[12.5px]" data-on={group === i} onClick={() => setGroup(i)}>
+                {g.group}
+              </button>
+            ))}
+          </div>
+          <ul>
+            {FRAGMENTS[group].items.map((f) => {
+              const on = armed.kind === "fragment" && armed.smiles === f.smiles && tool === "build";
+              return (
+                <li key={f.name}>
                   <button
-                    key={g.group + f.name}
-                    className="ctl ctl-quiet !min-h-8 !px-2.5 text-[12.5px]"
+                    className="ctl !min-h-8 w-full !justify-between !px-2.5 !text-ink"
                     data-on={on}
                     aria-pressed={on}
-                    title={`${f.name} (${f.formula}). Click an atom, or drag this onto one.`}
+                    title={`${f.name}. Click an atom, or drag this onto one.`}
                     draggable
                     onDragStart={(ev) => dragStart(ev, { kind: "fragment", smiles: f.smiles, name: f.name })}
                     onClick={() => setArmed({ kind: "fragment", smiles: f.smiles, name: f.name })}
                     data-testid={`frag-${f.name}`}
                   >
                     {f.name}
+                    <span className="num font-medium text-ink-2">
+                      <Formula value={f.formula} />
+                    </span>
                   </button>
-                );
-              })}
-            </div>
-          </Section>
-        ))}
+                </li>
+              );
+            })}
+          </ul>
+        </Section>
       </div>
     </aside>
   );

@@ -2,7 +2,8 @@
 
 import type { ElementInfo } from "@/wasm/engine";
 import { setArmed, setPanel, useWorkspace } from "@/store/workspace";
-import { Sheet, SheetHeader, swatch } from "./ui";
+import { swatch } from "@/lib/swatch";
+import { Sheet, SheetHeader } from "./ui";
 
 /** Grid position of an element: lanthanides drop to their own row below the table. */
 function place(e: ElementInfo): { col: number; row: number } | null {
@@ -28,7 +29,7 @@ export function PeriodicTable() {
       open={open}
       from="left"
       label="Periodic table"
-      className="absolute z-30 flex max-h-[calc(100dvh-164px)] flex-col lg:left-[292px] lg:top-[76px] lg:w-[764px] max-lg:inset-x-3 max-lg:top-[76px]"
+      className="float absolute inset-x-3 top-3 z-30 mx-auto flex max-h-[calc(100%-24px)] max-w-[800px] flex-col"
     >
       <SheetHeader title="Periodic table" onClose={() => setPanel("table")} />
       <div className="scroll overflow-x-auto p-3">
@@ -40,8 +41,8 @@ export function PeriodicTable() {
             return (
               <button
                 key={e.z}
-                className="cell h-[42px] flex-col !gap-0 leading-none"
-                style={{ gridColumn: p.col, gridRow: p.row, "--cell": swatch(e.color) } as React.CSSProperties}
+                className="cell h-[42px] flex-col !gap-[3px] leading-none"
+                style={{ gridColumn: p.col, gridRow: p.row, color: e.z === 1 || e.z === 6 ? undefined : swatch(e.color) } as React.CSSProperties}
                 data-on={on}
                 aria-pressed={on}
                 aria-label={`${e.name}, atomic number ${e.z}`}
@@ -49,8 +50,8 @@ export function PeriodicTable() {
                 onClick={() => pick(e.z)}
                 data-testid={`pt-${e.sym}`}
               >
-                <span className="num text-[9px] font-normal text-ink-3">{e.z}</span>
-                <span className="text-[14px]">{e.sym}</span>
+                <span className="num text-[10px] font-medium text-ink-2">{e.z}</span>
+                <span className="text-[14px] font-bold">{e.sym}</span>
               </button>
             );
           })}
@@ -63,7 +64,7 @@ export function PeriodicTable() {
           <div className="mt-3 flex flex-wrap items-center gap-1 border-t border-line pt-3">
             <span className="label mr-2">Your elements</span>
             {customs.map((e) => (
-              <button key={e.z} className="cell h-[42px] w-[42px] text-[14px]" style={{ "--cell": swatch(e.color) } as React.CSSProperties} data-on={armed.kind === "element" && armed.z === e.z} title={e.name} onClick={() => pick(e.z)}>
+              <button key={e.z} className="cell h-[42px] w-[42px] text-[14px]" style={{ color: swatch(e.color) }} data-on={armed.kind === "element" && armed.z === e.z} title={e.name} onClick={() => pick(e.z)}>
                 {e.sym}
               </button>
             ))}

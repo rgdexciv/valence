@@ -24,8 +24,9 @@ valence/
 └── apps/web/                 Next.js + Three.js presentation layer
     └── src/
         ├── wasm/             generated package and the typed bridge (zero-copy views)
-        ├── shaders/          GLSL: atoms, bonds, glass shells, raymarched fields, grid
-        ├── canvas/           the Three.js scene: instancing, picking, tools, fold animation
+        ├── shaders/          GLSL: studio lighting, atoms, bonds, glass, raymarched fields, grid
+        ├── canvas/           the Three.js scene (instancing, picking, tools, fold animation) and
+        │                     its render pipeline (shadows, ambient occlusion, tone mapping)
         ├── components/       dock, inspector, atlas, lattice, orbitals, lab
         └── store/            workspace state, IndexedDB autosave, lab links
 ```
@@ -34,8 +35,8 @@ The kernel owns the molecule. Each frame the solver takes a few gradient steps a
 atom positions, bond sticks and ambient occlusion into contiguous buffers. JavaScript wraps
 those buffers as typed-array views on WASM memory and hands them to Three.js as instanced
 attributes, so positions go from the solver to the GPU without being copied or serialised.
-Scalar fields (electron density, orbitals) are sampled on a grid in Rust and raymarched in a
-fragment shader.
+Scalar fields (electron density, orbitals) are sampled on a grid in Rust, converted to half
+floats and raymarched in a fragment shader.
 
 ## Run it
 
@@ -64,7 +65,7 @@ On Windows with Rust inside WSL, the root `package.json` wraps these:
 | Suite | Command | What it checks |
 | --- | --- | --- |
 | Kernel | `bash scripts/test-core.sh` | SMILES and MOL round trips, analytic gradients against finite differences, VSEPR shapes, CIP labels for all chiral amino acids, point groups, SN2 inversion, twists and ring flips, lattices, Hueckel levels, and that every Atlas molecule folds to a converged geometry |
-| End to end | `cd apps/web && npm run test:e2e` | Runs in Microsoft Edge: the fold to a chair, the two acceptance geometries below, graph integrity through fold and flatten, and that panels never overlap at desktop, laptop and phone widths |
+| End to end | `cd apps/web && npm run test:e2e` | Runs in Microsoft Edge (`VALENCE_GPU=1` uses the real GPU): the first-visit fold, the fold to a chair, the two acceptance geometries below, graph integrity through fold and flatten, and that panels never overlap at desktop, laptop and phone widths |
 
 Acceptance geometries, both driven through the real interface:
 

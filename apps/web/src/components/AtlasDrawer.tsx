@@ -23,8 +23,8 @@ export function AtlasDrawer() {
     return [...m.entries()];
   }, [data]);
 
-  const load = (smiles: string) => {
-    if (loadSmiles(smiles)) setPanel("atlas");
+  const load = (smiles: string, title?: { name: string; formula: string }) => {
+    if (loadSmiles(smiles, true, title)) setPanel("atlas");
   };
 
   const tabs: { id: Tab; label: string; count: number }[] = [
@@ -35,9 +35,9 @@ export function AtlasDrawer() {
   ];
 
   return (
-    <Sheet open={open} from="right" label="Chemical Atlas" className="absolute bottom-[76px] right-3 top-[76px] z-30 flex w-[min(430px,calc(100vw-24px))] flex-col">
+    <Sheet open={open} from="right" label="Chemical Atlas" className="dock absolute inset-y-0 right-0 z-30 flex w-[min(440px,100%)] flex-col border-l">
       <SheetHeader title="Chemical Atlas" onClose={() => setPanel("atlas")} />
-      <div className="border-b border-line p-3">
+      <div className="border-b border-line px-4 py-3">
         <div className="relative">
           <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-3">
             <Icon.search />
@@ -54,7 +54,7 @@ export function AtlasDrawer() {
         </div>
       </div>
 
-      <div className="scroll min-h-0 flex-1 px-1.5 py-2">
+      <div className="scroll min-h-0 flex-1 px-2 py-3">
         {tab === "molecules" &&
           (groups.length === 0 ? (
             <Empty text={`Nothing matches "${q}". Try a formula such as C6H6, or paste a SMILES string in the bar below.`} />
@@ -71,10 +71,10 @@ export function AtlasDrawer() {
                           <span className="num text-ink">
                             <Formula value={e.formula} />
                           </span>
-                          {e.note ? `  ${e.note}` : ""}
+                          {e.note && <span className="ml-2">{e.note}</span>}
                         </p>
                       </div>
-                      <button className="ctl ctl-quiet shrink-0 !min-h-8 text-[12.5px]" onClick={() => load(e.smiles)} data-testid={`atlas-${e.id}`}>
+                      <button className="ctl ctl-quiet shrink-0 !min-h-8 text-[12.5px]" onClick={() => load(e.smiles, { name: e.name, formula: e.formula })} data-testid={`atlas-${e.id}`}>
                         Load into 3D
                       </button>
                     </li>

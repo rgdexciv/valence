@@ -37,8 +37,8 @@ const hostile: [string, string][] = [
 for (const [name, url] of hostile) {
   test(`a lab link is refused when ${name}`, async ({ page }) => {
     const errors = await visit(page, url);
-    // the app starts normally on the default sketch and says why
-    expect(await page.evaluate(() => window.__valence.smiles())).toBe("C1CCCCC1");
+    // the app starts normally on the default molecule and says why
+    expect(await page.evaluate(() => window.__valence.smiles())).toBe("C1CCOC1");
     await expect(page.getByTestId("toast")).toContainText(/lab link is damaged|coordinate out of range/);
     expect(errors).toEqual([]);
   });

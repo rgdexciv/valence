@@ -4,12 +4,13 @@ import { useEffect } from "react";
 import { Viewport } from "@/canvas/Viewport";
 import { deleteSelection, fold, frame, setPanel, setTool, unfold, useWorkspace } from "@/store/workspace";
 import { AtlasDrawer } from "./AtlasDrawer";
-import { Dock } from "./Dock";
+import { Dock, ToolRail } from "./Dock";
 import { Inspector } from "./Inspector";
 import { CustomElementDialog, LabPanel, LatticePanel, OrbitalPanel, Toast } from "./Panels";
 import { PeriodicTable } from "./PeriodicTable";
 import { SmilesBar } from "./SmilesBar";
 import { TopBar } from "./TopBar";
+import { ViewBar } from "./ViewBar";
 
 export default function Workbench() {
   const lab = useWorkspace((s) => s.lab);
@@ -32,6 +33,10 @@ export default function Workbench() {
         case "F":
           if (s.flat) fold();
           else unfold();
+          break;
+        case "h":
+        case "H":
+          useWorkspace.setState({ focus: !s.focus });
           break;
         case "0":
           frame();
@@ -61,25 +66,31 @@ export default function Workbench() {
   }, []);
 
   return (
-    <main className="fixed inset-0 overflow-hidden bg-ground">
-      <Viewport />
+    <main className="fixed inset-0 grid grid-cols-[minmax(0,1fr)] grid-rows-[48px_minmax(0,1fr)_48px] bg-ground">
       <TopBar />
-      {lab.task && lab.hasReference && (
-        <p className="glass absolute left-1/2 top-[76px] z-10 w-fit max-w-[min(560px,calc(100vw-24px))] -translate-x-1/2 px-3.5 py-2 text-center text-[13px]">
-          <span className="font-semibold text-neon">Task. </span>
-          {lab.task}
-        </p>
-      )}
-      <Dock />
-      <Inspector />
-      <LatticePanel />
-      <OrbitalPanel />
-      <PeriodicTable />
-      <AtlasDrawer />
-      <LabPanel />
-      <CustomElementDialog />
+      <div className="relative flex min-h-0">
+        <ToolRail />
+        <Dock />
+        <LatticePanel />
+        <div className="relative min-w-0 flex-1">
+          <Viewport />
+          {lab.task && lab.hasReference && (
+            <p className="float absolute left-1/2 top-4 z-10 w-fit max-w-[min(560px,calc(100%-24px))] -translate-x-1/2 px-4 py-2 text-center">
+              <span className="font-bold">Task: </span>
+              {lab.task}
+            </p>
+          )}
+          <OrbitalPanel />
+          <ViewBar />
+          <Toast />
+        </div>
+        <Inspector />
+        <PeriodicTable />
+        <AtlasDrawer />
+        <LabPanel />
+        <CustomElementDialog />
+      </div>
       <SmilesBar />
-      <Toast />
     </main>
   );
 }

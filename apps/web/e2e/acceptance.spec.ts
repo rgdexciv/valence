@@ -71,8 +71,25 @@ async function clickAtom(page: Page, candidates: number[]) {
   await page.mouse.click(spot!.x, spot!.y);
 }
 
-test("the default sketch is a flat hexagon that folds into a chair", async ({ page }) => {
+test("a first visit folds a flat drawing into a named 3D molecule by itself", async ({ page }) => {
   await open(page);
+  await atRest(page);
+  await expect(page.getByRole("heading", { name: "Tetrahydrofuran" })).toBeVisible();
+  await expect(page.getByTestId("formula")).toHaveText("C4H8O");
+  expect(await page.evaluate(() => window.__valence.atomCount())).toBe(13);
+
+  // the name goes as soon as it stops being that molecule
+  await page.getByTestId("frag-Methyl").click();
+  const list = await atoms(page);
+  await clickAtom(page, list.filter((a) => a.z === 1).map((a) => a.i));
+  await expect(page.getByTestId("formula")).toHaveText("C5H10O");
+  await expect(page.getByRole("heading", { name: "Tetrahydrofuran" })).toHaveCount(0);
+});
+
+test("a flat hexagon folds into a chair", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "New sketch" }).click();
+  await page.getByRole("button", { name: "Start from cyclohexane" }).click();
   expect(await page.evaluate(() => window.__valence.isFlat())).toBe(true);
   await expect(page.getByTestId("smiles")).toHaveValue("C1CCCCC1");
   await expect(page.getByTestId("formula")).toHaveText("C6H12");
@@ -201,8 +218,7 @@ for (const size of [
   test(`layout: nothing overlaps or leaves the screen at ${size.name} width`, async ({ page }) => {
     await page.setViewportSize({ width: size.width, height: size.height });
     await open(page);
-    await page.getByTestId("fold").click();
-    await atRest(page);
+    await page.waitForFunction(() => !window.__valence.isFlat() && window.__valence.settled(), null, { timeout: 60_000 });
     const boxes = await page.evaluate(() => {
       const pick = (sel: string) => {
         const el = document.querySelector(sel);
@@ -215,6 +231,8 @@ for (const size of [
         dock: pick('aside[aria-label^="Tools"]'),
         inspector: pick('aside[aria-label="Molecule inspector"]'),
         bar: pick("footer"),
+        rail: pick('[role="toolbar"][aria-orientation="vertical"]'),
+        stage: pick('[data-testid="canvas"]'),
         scrollX: document.documentElement.scrollWidth - window.innerWidth,
       };
     });

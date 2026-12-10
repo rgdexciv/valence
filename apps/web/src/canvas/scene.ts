@@ -5,6 +5,8 @@
 import gsap from "gsap";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { Studio } from "@/canvas/studio";
+import { swatch } from "@/lib/swatch";
 import { atomFrag, atomVert, glassFrag, glassVert } from "@/shaders/atoms";
 import { bondFrag, bondVert } from "@/shaders/bonds";
 import { gridFrag, gridVert, volumeFrag, volumeVert } from "@/shaders/volume";
@@ -38,12 +40,21 @@ export interface TagDef {
   atom?: number;
   bond?: [number, number];
   lift?: number;
+  /** Colour the label as this element. */
+  z?: number;
 }
 
 const ORGANIC = new Set(["B", "C", "N", "O", "P", "S", "F", "Cl", "Br", "I"]);
-const TILT = { polar: 0.98, azimuth: -0.5 };
+const TILT = { polar: 0.7, azimuth: -0.42 };
 const TOP = { polar: 0.0015, azimuth: 0 };
 const AROMATIC = 4;
+
+// The interface is achromatic. Colour on the canvas is the elements' own, plus one signal
+// colour for what the user is touching and the two orbital phases.
+const SIGNAL = "#7cc4ff";
+const INK = "#f4f4f5";
+const PHASE_POS = "#4f93ff";
+const PHASE_NEG = "#f0525a";
 
 export function fragmentFor(sym: string): string {
   return ORGANIC.has(sym) ? `*${sym}` : `*[${sym}]`;
@@ -57,7 +68,11 @@ export class ValenceScene {
   private colors = new Map<number, THREE.Color>();
 
   private renderer: THREE.WebGLRenderer;
+  /** Lit, shadow-casting geometry. */
   private scene = new THREE.Scene();
+  /** Grid, glass, fields and gizmos, drawn over the finished studio render. */
+  private over = new THREE.Scene();
+  private studio: Studio;
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
   private dom: HTMLCanvasElement;
@@ -73,19 +88,19 @@ export class ValenceScene {
     uHReveal: { value: 1 },
     uFlat: { value: 1 },
     uGrow: { value: 1e6 },
-    uStick: { value: 0.1 },
+    uStick: { value: 0.105 },
     uShell: { value: 1 },
     uOpacity: { value: 1 },
-    uAccent: { value: new THREE.Color("#35e0d0") },
-    uInk: { value: new THREE.Color("#c9d8f5") },
+    uAccent: { value: new THREE.Color(SIGNAL) },
+    uInk: { value: new THREE.Color(INK) },
   };
   private latticeUniforms = {
     uBall: { value: 1 },
     uHReveal: { value: 1 },
     uFlat: { value: 0 },
     uGrow: { value: 1e6 },
-    uAccent: { value: new THREE.Color("#35e0d0") },
-    uInk: { value: new THREE.Color("#c9d8f5") },
+    uAccent: { value: new THREE.Color(SIGNAL) },
+    uInk: { value: new THREE.Color(INK) },
   };
 
   private atoms: THREE.InstancedMesh;
@@ -97,6 +112,7 @@ export class ValenceScene {
   private volume: THREE.Mesh;
   private volumeMat: THREE.ShaderMaterial;
   private volumeTex: THREE.Data3DTexture | null = null;
+  private volumeData = new Uint16Array(0);
   private hoop: THREE.Mesh;
   private dipoleArrow: THREE.ArrowHelper;
   private ghost: THREE.InstancedMesh;
@@ -119,6 +135,7 @@ export class ValenceScene {
   private fieldKind: "density" | "orbital" | null = null;
   private fieldClock = 0;
   private wasBusy = false;
+  private busyFrames = 0;
 
   private selAtom = -1;
   private selBond: [number, number] | null = null;
@@ -145,8 +162,19 @@ export class ValenceScene {
   private trace = new Float32Array(240);
   private traceLen = 0;
   private traceCanvas: HTMLCanvasElement | null = null;
+  private scaleEl: HTMLElement | null = null;
+  private stageCentre = new THREE.Vector3();
+  private stageRadius = 1;
+  private quality = 2;
+  private slow = 0;
+  private lastDrawn = -1;
+  private lastTime = 0;
   private frameNo = 0;
   private timeline: gsap.core.Timeline | null = null;
+  private framing: gsap.core.Tween | null = null;
+  /** The user has moved the camera since it was last framed. */
+  private touched = false;
+  private refit = false;
 
   constructor(
     container: HTMLElement,
@@ -165,7 +193,9 @@ export class ValenceScene {
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
-    this.renderer.setClearColor(0x0b0f19, 1);
+    this.studio = new Studio(this.renderer);
+    Object.assign(this.shared, this.studio.uniforms);
+    Object.assign(this.latticeUniforms, this.studio.uniforms);
     this.dom = this.renderer.domElement;
     this.dom.style.display = "block";
     this.dom.style.width = "100%";
@@ -174,7 +204,7 @@ export class ValenceScene {
     this.dom.setAttribute("aria-label", "Molecule canvas");
     container.appendChild(this.dom);
 
-    this.camera = new THREE.PerspectiveCamera(32, 1, 0.1, 400);
+    this.camera = new THREE.PerspectiveCamera(30, 1, 0.5, 400);
     this.camera.up.set(0, 0, 1);
     this.camera.position.set(0, -0.03, 20);
     this.controls = new OrbitControls(this.camera, this.dom);
@@ -184,11 +214,12 @@ export class ValenceScene {
     this.controls.minDistance = 3;
     this.controls.maxDistance = 220;
 
-    const sphere = new THREE.IcosahedronGeometry(1, 3);
+    const sphere = new THREE.IcosahedronGeometry(1, 10);
     const atomMat = new THREE.ShaderMaterial({ vertexShader: atomVert, fragmentShader: atomFrag, uniforms: this.shared });
     this.atoms = new THREE.InstancedMesh(sphere, atomMat, 1);
     this.atoms.frustumCulled = false;
     this.scene.add(this.atoms);
+    this.studio.addCaster(this.atoms);
 
     const glassMat = new THREE.ShaderMaterial({
       vertexShader: glassVert,
@@ -198,11 +229,11 @@ export class ValenceScene {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
-    this.glass = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 4), glassMat, 1);
+    this.glass = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 12), glassMat, 1);
     this.glass.frustumCulled = false;
     this.glass.visible = false;
     this.glass.renderOrder = 2;
-    this.scene.add(this.glass);
+    this.over.add(this.glass);
     // Depth-only pass drawn just before the shells: only the nearest shell surface is then
     // shaded, so overlapping spheres do not add up to white.
     const glassDepthMat = new THREE.ShaderMaterial({
@@ -217,20 +248,21 @@ export class ValenceScene {
     this.glassDepth.frustumCulled = false;
     this.glassDepth.visible = false;
     this.glassDepth.renderOrder = 1;
-    this.scene.add(this.glassDepth);
+    this.over.add(this.glassDepth);
 
-    const cyl = new THREE.CylinderGeometry(1, 1, 1, 14, 1, true);
+    const cyl = new THREE.CylinderGeometry(1, 1, 1, 28, 1, true);
     const bondMat = new THREE.ShaderMaterial({ vertexShader: bondVert, fragmentShader: bondFrag, uniforms: this.shared });
     this.sticks = new THREE.InstancedMesh(cyl, bondMat, 1);
     this.sticks.frustumCulled = false;
     this.scene.add(this.sticks);
+    this.studio.addCaster(this.sticks);
 
     this.gridMat = new THREE.ShaderMaterial({
       vertexShader: gridVert,
       fragmentShader: gridFrag,
       uniforms: {
         uOpacity: { value: 1 },
-        uColor: { value: new THREE.Color("#6f9cff") },
+        uColor: { value: new THREE.Color("#ffffff") },
         uCell: { value: 1.5 },
         uCentre: { value: new THREE.Vector2() },
       },
@@ -240,7 +272,7 @@ export class ValenceScene {
     this.grid = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), this.gridMat);
     this.grid.position.z = -0.02;
     this.grid.renderOrder = -1;
-    this.scene.add(this.grid);
+    this.over.add(this.grid);
 
     this.volumeMat = new THREE.ShaderMaterial({
       vertexShader: volumeVert,
@@ -252,8 +284,8 @@ export class ValenceScene {
         uIso: { value: 0.06 },
         uGain: { value: 1 },
         uDim: { value: 32 },
-        uPos: { value: new THREE.Color("#35e0d0") },
-        uNeg: { value: new THREE.Color("#ffb84d") },
+        uPos: { value: new THREE.Color(PHASE_POS) },
+        uNeg: { value: new THREE.Color(PHASE_NEG) },
       },
       side: THREE.BackSide,
       transparent: true,
@@ -264,45 +296,46 @@ export class ValenceScene {
     this.volume = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), this.volumeMat);
     this.volume.visible = false;
     this.volume.renderOrder = 5;
-    this.scene.add(this.volume);
+    this.over.add(this.volume);
 
     this.hoop = new THREE.Mesh(
-      new THREE.TorusGeometry(0.62, 0.028, 10, 64),
-      new THREE.MeshBasicMaterial({ color: 0x35e0d0, transparent: true, opacity: 0.95, depthTest: false }),
+      new THREE.TorusGeometry(0.62, 0.018, 12, 96),
+      new THREE.MeshBasicMaterial({ color: SIGNAL, transparent: true, opacity: 0.95, depthTest: false }),
     );
     this.hoop.visible = false;
     this.hoop.renderOrder = 6;
-    this.scene.add(this.hoop);
+    this.over.add(this.hoop);
 
-    this.dipoleArrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 1, 0xffb84d, 0.35, 0.18);
+    this.dipoleArrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 1, SIGNAL, 0.35, 0.18);
     this.dipoleArrow.visible = false;
-    this.scene.add(this.dipoleArrow);
+    this.over.add(this.dipoleArrow);
 
     this.ghost = new THREE.InstancedMesh(
       new THREE.IcosahedronGeometry(1, 1),
-      new THREE.MeshBasicMaterial({ color: 0xe8edf7, wireframe: true, transparent: true, opacity: 0.32 }),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.22 }),
       512,
     );
     this.ghost.count = 0;
     this.ghost.frustumCulled = false;
-    this.scene.add(this.ghost);
+    this.over.add(this.ghost);
 
     const latMat = new THREE.ShaderMaterial({ vertexShader: atomVert, fragmentShader: atomFrag, uniforms: this.latticeUniforms });
-    this.latticeAtoms = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), latMat, 1);
+    this.latticeAtoms = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 6), latMat, 1);
     this.latticeAtoms.frustumCulled = false;
     this.latticeAtoms.visible = false;
     this.scene.add(this.latticeAtoms);
+    this.studio.addCaster(this.latticeAtoms);
     this.latticeLines = new THREE.LineSegments(
       new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ color: 0x94acdc, transparent: true, opacity: 0.22 }),
+      new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2 }),
     );
     this.latticeLines.visible = false;
     this.latticeLines.frustumCulled = false;
-    this.scene.add(this.latticeLines);
-    this.cellBox = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x35e0d0 }));
+    this.over.add(this.latticeLines);
+    this.cellBox = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: SIGNAL }));
     this.cellBox.visible = false;
     this.cellBox.frustumCulled = false;
-    this.scene.add(this.cellBox);
+    this.over.add(this.cellBox);
 
     // overlay primitives for the curly arrow and the bond-drawing rubber band
     const ns = "http://www.w3.org/2000/svg";
@@ -313,21 +346,21 @@ export class ValenceScene {
     }
     const head = document.createElementNS(ns, "path");
     head.setAttribute("d", "M0 0 L10 5 L0 10 z");
-    head.setAttribute("fill", "#ffb84d");
+    head.setAttribute("fill", SIGNAL);
     marker.appendChild(head);
     defs.appendChild(marker);
     overlay.appendChild(defs);
     this.defs = defs;
     this.arrowPath = document.createElementNS(ns, "path");
     this.arrowPath.setAttribute("fill", "none");
-    this.arrowPath.setAttribute("stroke", "#ffb84d");
+    this.arrowPath.setAttribute("stroke", SIGNAL);
     this.arrowPath.setAttribute("stroke-width", "2.5");
     this.arrowPath.setAttribute("stroke-linecap", "round");
     this.arrowPath.setAttribute("marker-end", "url(#vl-head)");
     this.arrowPath.style.display = "none";
     overlay.appendChild(this.arrowPath);
     this.rubber = document.createElementNS(ns, "line");
-    this.rubber.setAttribute("stroke", "#35e0d0");
+    this.rubber.setAttribute("stroke", SIGNAL);
     this.rubber.setAttribute("stroke-width", "2");
     this.rubber.setAttribute("stroke-dasharray", "5 5");
     this.rubber.style.display = "none";
@@ -343,6 +376,10 @@ export class ValenceScene {
     this.dom.addEventListener("pointercancel", this.onUp);
     this.dom.addEventListener("pointerleave", this.onLeave);
     this.controls.addEventListener("change", () => (this.dirty = true));
+    this.controls.addEventListener("start", () => {
+      this.touched = true;
+      this.framing?.kill();
+    });
 
     this.views.refresh();
     this.rebind();
@@ -354,6 +391,7 @@ export class ValenceScene {
   dispose() {
     cancelAnimationFrame(this.raf);
     this.timeline?.kill();
+    this.framing?.kill();
     this.ro.disconnect();
     this.dom.removeEventListener("pointerdown", this.onDown);
     this.dom.removeEventListener("pointermove", this.onMove);
@@ -362,13 +400,16 @@ export class ValenceScene {
     this.dom.removeEventListener("pointerleave", this.onLeave);
     this.controls.dispose();
     this.volumeTex?.dispose();
-    this.scene.traverse((o) => {
+    const free = (o: THREE.Object3D) => {
       const m = o as THREE.Mesh;
       m.geometry?.dispose?.();
       const mat = m.material as THREE.Material | THREE.Material[] | undefined;
       if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
       else mat?.dispose?.();
-    });
+    };
+    this.scene.traverse(free);
+    this.over.traverse(free);
+    this.studio.dispose();
     this.renderer.dispose();
     this.dom.remove();
     this.tags.forEach((t) => t.el.remove());
@@ -394,9 +435,15 @@ export class ValenceScene {
     return this.table.get(z) ?? this.table.get(0)!;
   }
 
+  /** Shader flags that depend only on the element: hydrogen (1) and metal (8). */
+  private kind(z: number): number {
+    return z === 1 ? 1 : this.info(z).metal ? 8 : 0;
+  }
+
   private ballRadius(z: number): number {
-    const r = this.info(z).rvdw * 0.235;
-    return Math.min(Math.max(r, 0.25), 0.58);
+    // textbook ball-and-stick: hydrogens about half the size of everything else
+    if (z === 1) return 0.215;
+    return Math.min(0.26 + 0.18 * this.info(z).rcov, 0.56);
   }
 
   // ------------------------------------------------------------------ buffers
@@ -417,7 +464,7 @@ export class ValenceScene {
       color[i * 3 + 2] = c.b;
       radius[i] = this.ballRadius(z);
       shell[i] = this.info(z).rvdw;
-      state[i] = z === 1 ? 1 : 0;
+      state[i] = this.kind(z);
     }
     this.aOffset = new THREE.InstancedBufferAttribute(v.positions, 3);
     this.aOffset.setUsage(THREE.DynamicDrawUsage);
@@ -447,6 +494,7 @@ export class ValenceScene {
     const cb = new Float32Array(s * 3);
     const width = new Float32Array(s);
     const hide = new Float32Array(s);
+    const metal = new Float32Array(s * 2);
     for (let k = 0; k < s; k++) {
       const a = v.stickMeta[k * 4];
       const b = v.stickMeta[k * 4 + 1];
@@ -460,6 +508,8 @@ export class ValenceScene {
       cb.set([B.r, B.g, B.b], k * 3);
       width[k] = flags & 1 ? 0.5 : order === 1 ? 1 : 0.62;
       hide[k] = za === 1 || zb === 1 ? 1 : 0;
+      metal[k * 2] = this.info(za).metal ? 1 : 0;
+      metal[k * 2 + 1] = this.info(zb).metal ? 1 : 0;
     }
     const gs = this.sticks.geometry;
     gs.dispose();
@@ -471,6 +521,7 @@ export class ValenceScene {
     gs.setAttribute("aColorB", new THREE.InstancedBufferAttribute(cb, 3));
     gs.setAttribute("aWidth", new THREE.InstancedBufferAttribute(width, 1));
     gs.setAttribute("aHide", new THREE.InstancedBufferAttribute(hide, 1));
+    gs.setAttribute("aMetalAB", new THREE.InstancedBufferAttribute(metal, 2));
     this.sticks.count = s;
     this.sticks.visible = s > 0 && !this.latticeOn;
 
@@ -498,6 +549,7 @@ export class ValenceScene {
       this.listener.mode(this.flat);
     }
     if (this.fieldKind === "density") this.fieldClock = 0;
+    this.busyFrames = 0;
     this.dirty = true;
     if (notify) this.listener.topology();
   }
@@ -507,7 +559,7 @@ export class ValenceScene {
     const st = this.aState.array as Float32Array;
     const v = this.views;
     for (let i = 0; i < v.atoms; i++) {
-      let s = v.elements[i] === 1 ? 1 : 0;
+      let s = this.kind(v.elements[i]);
       if (i === this.selAtom || (this.selBond && (this.selBond[0] === i || this.selBond[1] === i))) s += 2;
       if (i === this.hoverAtom || i === this.arrowFrom) s += 4;
       st[i] = s;
@@ -530,7 +582,51 @@ export class ValenceScene {
     return 1;
   }
 
-  private tick = () => {
+  /**
+   * Step quality down when continuous motion cannot hold about 30 frames a second: first the
+   * pixel ratio, then ambient occlusion. A still picture never triggers it.
+   */
+  private pace(now: number) {
+    const running = this.lastDrawn === this.frameNo - 1;
+    const dt = now - this.lastTime;
+    this.lastDrawn = this.frameNo;
+    this.lastTime = now;
+    if (!running || document.hidden) return;
+    this.slow = dt > 33 ? this.slow + 1 : Math.max(0, this.slow - 2);
+    if (this.slow < 40 || this.quality === 0) return;
+    this.slow = 0;
+    this.quality--;
+    if (this.quality === 1 && this.renderer.getPixelRatio() > 1) {
+      this.renderer.setPixelRatio(1);
+      this.resize();
+    } else {
+      this.quality = 0;
+      this.studio.occlusion = false;
+    }
+  }
+
+  /** Centre and radius of what is on stage, atoms' own size included. */
+  private measure() {
+    const src = this.latticeOn ? this.views.lattice().positions : this.views.positions;
+    const n = src.length / 3;
+    const c = this.stageCentre.set(0, 0, 0);
+    for (let i = 0; i < n; i++) {
+      c.x += src[i * 3];
+      c.y += src[i * 3 + 1];
+      c.z += src[i * 3 + 2];
+    }
+    if (n > 0) c.divideScalar(n);
+    let far = 0;
+    for (let i = 0; i < n; i++) {
+      const dx = src[i * 3] - c.x;
+      const dy = src[i * 3 + 1] - c.y;
+      const dz = src[i * 3 + 2] - c.z;
+      far = Math.max(far, dx * dx + dy * dy + dz * dz);
+    }
+    this.stageRadius = Math.sqrt(far) + 0.7;
+  }
+
+  private tick = (now: number) => {
     this.raf = requestAnimationFrame(this.tick);
     this.frameNo++;
     const e = this.engine;
@@ -538,16 +634,26 @@ export class ValenceScene {
     if (!this.flat && !this.latticeOn && !this.unfolding && this.views.atoms > 0) {
       const busy = !e.settled() || this.dragging || this.twisting !== null;
       if (busy) {
-        e.step(this.stepsPerFrame());
+        // unhurried while there is something to watch, then as fast as the frame allows
+        const t0 = performance.now();
+        const hurry = ++this.busyFrames > 90 && !this.dragging && !this.twisting;
+        do e.step(this.stepsPerFrame());
+        while (hurry && !e.settled() && performance.now() - t0 < 5);
         moved = true;
         this.wasBusy = true;
         this.pushTrace(e.energy());
         if (this.twisting) this.updateTwistRead();
       } else if (this.wasBusy) {
         this.wasBusy = false;
+        this.busyFrames = 0;
         this.fieldClock = 0;
         this.listener.settled();
         moved = true;
+      } else if (this.refit && !this.timeline?.isActive()) {
+        // the relaxed shape is not the one the fold aimed at: settle the framing once, unless
+        // the user has taken the camera
+        this.refit = false;
+        if (!this.touched) this.frame(true);
       }
     }
     if (this.views.refresh()) this.rebind();
@@ -572,8 +678,11 @@ export class ValenceScene {
         const c = this.volumeMat.uniforms.uCam.value as THREE.Vector3;
         c.copy(this.camera.position).sub(this.volume.position).divide(this.volume.scale);
       }
-      this.renderer.render(this.scene, this.camera);
+      this.pace(now);
+      this.measure();
+      this.studio.render(this.scene, this.over, this.camera, this.stageCentre, this.stageRadius, this.latticeOn ? 1 : 1 - this.shared.uFlat.value);
       this.placeTags();
+      this.drawScale();
     }
   };
 
@@ -583,9 +692,12 @@ export class ValenceScene {
     const w = Math.max(p.clientWidth, 2);
     const h = Math.max(p.clientHeight, 2);
     this.renderer.setSize(w, h, false);
+    this.studio.resize();
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.overlay.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    // a panel opened or closed: keep the molecule framed unless the user has taken the camera
+    if (this.lastDrawn >= 0 && !this.touched && !this.timeline?.isActive()) this.frame(false);
     this.dirty = true;
   }
 
@@ -604,55 +716,77 @@ export class ValenceScene {
     return { polar: Math.acos(THREE.MathUtils.clamp(d.z / radius, -1, 1)), azimuth: Math.atan2(d.x, -d.y), radius };
   }
 
-  private bounds(): { centre: THREE.Vector3; radius: number } {
-    const centre = new THREE.Vector3();
-    let radius = 2.5;
+  /**
+   * Target and distance that fit the molecule's actual outline, seen from a given direction,
+   * into the stage between the top edge and the control bar.
+   */
+  private fit(polar: number, azimuth: number): { target: THREE.Vector3; dist: number } {
     const src = this.latticeOn ? this.views.lattice().positions : this.views.positions;
     const n = src.length / 3;
-    if (n > 0) {
-      for (let i = 0; i < n; i++) centre.add(new THREE.Vector3(src[i * 3], src[i * 3 + 1], src[i * 3 + 2]));
-      centre.divideScalar(n);
-      for (let i = 0; i < n; i++) {
-        const dx = src[i * 3] - centre.x;
-        const dy = src[i * 3 + 1] - centre.y;
-        const dz = src[i * 3 + 2] - centre.z;
-        radius = Math.max(radius, Math.sqrt(dx * dx + dy * dy + dz * dz) + 1.6);
-      }
+    const dir = new THREE.Vector3(Math.sin(polar) * Math.sin(azimuth), -Math.sin(polar) * Math.cos(azimuth), Math.cos(polar));
+    const right = new THREE.Vector3(Math.cos(azimuth), Math.sin(azimuth), 0);
+    const up = new THREE.Vector3().crossVectors(dir, right);
+    const lo = new THREE.Vector3(Infinity, Infinity, Infinity);
+    const hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+    const p = new THREE.Vector3();
+    const q = new THREE.Vector3();
+    const local = (i: number) => {
+      p.set(src[i * 3], src[i * 3 + 1], src[i * 3 + 2]);
+      return q.set(p.dot(right), p.dot(up), p.dot(dir));
+    };
+    for (let i = 0; i < n; i++) {
+      local(i);
+      lo.min(q);
+      hi.max(q);
     }
-    return { centre, radius };
+    const c = n > 0 ? lo.clone().add(hi).multiplyScalar(0.5) : new THREE.Vector3();
+    const w = Math.max(this.dom.clientWidth, 1);
+    const h = Math.max(this.dom.clientHeight, 1);
+    const above = 28;
+    // on a phone the orbital panel takes the lower half of the stage
+    const below = this.view === "orbital" && w < 768 ? Math.min(384, h * 0.52) : 84;
+    const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    const ty = tan * Math.max((h - above - below) / h, 0.3);
+    const tx = tan * (w / h) * Math.max((w - 40) / w, 0.5);
+    // room for what is drawn around each nucleus in this view
+    const pad = this.flat ? 0.5 : this.view === "sticks" || this.latticeOn ? 0.5 : 1.9;
+    let dist = this.flat ? 14 : 7;
+    for (let i = 0; i < n; i++) {
+      local(i);
+      const front = q.z - c.z;
+      dist = Math.max(dist, (Math.abs(q.y - c.y) + pad) / ty + front, (Math.abs(q.x - c.x) + pad) / tx + front);
+    }
+    dist = Math.min(dist, 200);
+    c.y -= ((below - above) / 2 / h) * 2 * tan * dist;
+    const target = new THREE.Vector3().addScaledVector(right, c.x).addScaledVector(up, c.y).addScaledVector(dir, c.z);
+    return { target, dist };
   }
 
-  private fitDistance(radius: number): number {
-    const half = THREE.MathUtils.degToRad(this.camera.fov / 2);
-    const fit = radius / Math.sin(half);
-    return Math.min(Math.max(fit * (this.camera.aspect < 1 ? 1.05 / this.camera.aspect : 1.25), 9), 200);
-  }
-
-  /** Centre the camera on the molecule. */
+  /** Centre the camera on the molecule, keeping the viewing direction. */
   frame(animate = true) {
-    const { centre, radius } = this.bounds();
     const o = this.orbitNow();
-    const dist = this.fitDistance(radius);
+    const { target, dist } = this.fit(o.polar, o.azimuth);
     const t = this.controls.target;
+    this.touched = false;
+    this.framing?.kill();
     if (!animate || this.reduced) {
-      t.copy(centre);
+      t.copy(target);
       this.setOrbit(o.polar, o.azimuth, dist);
       this.controls.update();
       this.dirty = true;
       return;
     }
-    const proxy = { x: t.x, y: t.y, z: t.z, r: o.radius };
-    gsap.to(proxy, {
-      x: centre.x,
-      y: centre.y,
-      z: centre.z,
+    const from = { x: t.x, y: t.y, z: t.z, r: o.radius };
+    this.framing = gsap.to(from, {
+      x: target.x,
+      y: target.y,
+      z: target.z,
       r: dist,
       duration: 0.5,
       ease: "power2.out",
       onUpdate: () => {
-        t.set(proxy.x, proxy.y, proxy.z);
-        const now = this.orbitNow();
-        this.setOrbit(now.polar, now.azimuth, proxy.r);
+        t.set(from.x, from.y, from.z);
+        this.setOrbit(o.polar, o.azimuth, from.r);
         this.dirty = true;
       },
     });
@@ -660,6 +794,11 @@ export class ValenceScene {
 
   private applyMode(flat: boolean, instant: boolean) {
     this.flat = flat;
+    if (flat) {
+      // the interface goes back to sticks on the grid, so the next fold must start there too
+      this.view = "sticks";
+      this.fieldKind = null;
+    }
     this.controls.enableRotate = !flat;
     this.controls.mouseButtons = flat
       ? { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }
@@ -671,11 +810,11 @@ export class ValenceScene {
       this.timeline?.kill();
       this.shared.uFlat.value = flat ? 1 : 0;
       this.shared.uHReveal.value = 1;
-      this.gridMat.uniforms.uOpacity.value = flat ? 1 : 0.16;
-      const { centre, radius } = this.bounds();
-      this.controls.target.copy(centre);
+      this.gridMat.uniforms.uOpacity.value = flat ? 1 : 0;
       const a = flat ? TOP : TILT;
-      this.setOrbit(a.polar, a.azimuth, this.fitDistance(radius));
+      const { target, dist } = this.fit(a.polar, a.azimuth);
+      this.controls.target.copy(target);
+      this.setOrbit(a.polar, a.azimuth, dist);
       this.controls.update();
     }
     this.setGlass(this.view === "fill" && !flat && !this.latticeOn && this.views.atoms > 0);
@@ -698,8 +837,9 @@ export class ValenceScene {
     this.listener.mode(false);
     this.listener.topology();
     this.traceLen = 0;
-    const { centre, radius } = this.bounds();
-    const dist = this.fitDistance(radius + 1);
+    const { target, dist } = this.fit(TILT.polar, TILT.azimuth);
+    this.touched = false;
+    this.refit = true;
     if (this.reduced) {
       this.engine.settle(40000);
       this.applyMode(false, true);
@@ -719,10 +859,10 @@ export class ValenceScene {
         ease: "power3.inOut",
         onUpdate: () => this.setOrbit(cam.polar, cam.azimuth, cam.radius),
       })
-      .to(t, { x: centre.x, y: centre.y, z: centre.z, duration: 1.35, ease: "power3.inOut" }, 0)
+      .to(t, { x: target.x, y: target.y, z: target.z, duration: 1.35, ease: "power3.inOut" }, 0)
       .to(this.shared.uFlat, { value: 0, duration: 0.7, ease: "power2.out" }, 0)
       .to(this.shared.uHReveal, { value: 1, duration: 0.8, ease: "power2.out" }, 0.12)
-      .to(this.gridMat.uniforms.uOpacity, { value: 0.16, duration: 1.1, ease: "power2.inOut" }, 0.1);
+      .to(this.gridMat.uniforms.uOpacity, { value: 0, duration: 0.8, ease: "power2.inOut" }, 0.1);
   }
 
   /** Flatten the model back onto the drafting grid. */
@@ -803,6 +943,7 @@ export class ValenceScene {
     } else if (v !== "orbital") {
       this.hideField();
     }
+    if (!this.flat && !this.touched) this.frame(true);
     this.dirty = true;
   }
 
@@ -817,6 +958,8 @@ export class ValenceScene {
       return;
     }
     this.engine.field_density(dim);
+    // the grid may have grown WASM memory, which detaches every view the GPU uploads from
+    this.sync();
     this.uploadField();
   }
 
@@ -835,23 +978,27 @@ export class ValenceScene {
     this.dirty = true;
   }
 
+  /**
+   * Upload the engine's field as a half-float 3D texture. Filtering 32-bit floats is several
+   * times slower on integrated GPUs, and 16 bits is more precision than the picture needs.
+   */
   private uploadField() {
     const g = this.views.grid();
     if (g.dim < 2) return;
     if (!this.volumeTex || this.volumeTex.image.width !== g.dim) {
       this.volumeTex?.dispose();
-      const tex = new THREE.Data3DTexture(g.data, g.dim, g.dim, g.dim);
+      this.volumeData = new Uint16Array(g.data.length);
+      const tex = new THREE.Data3DTexture(this.volumeData, g.dim, g.dim, g.dim);
       tex.format = THREE.RGBAFormat;
-      tex.type = THREE.FloatType;
-      const linear = this.renderer.extensions.has("OES_texture_float_linear");
-      tex.minFilter = linear ? THREE.LinearFilter : THREE.NearestFilter;
-      tex.magFilter = linear ? THREE.LinearFilter : THREE.NearestFilter;
+      tex.type = THREE.HalfFloatType;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
       tex.unpackAlignment = 1;
       this.volumeTex = tex;
       this.volumeMat.uniforms.uVol.value = tex;
-    } else {
-      this.volumeTex.image.data = g.data;
     }
+    const half = this.volumeData;
+    for (let i = 0; i < half.length; i++) half[i] = g.data[i] < 1e-5 ? 0 : THREE.DataUtils.toHalfFloat(g.data[i]);
     this.volumeTex.needsUpdate = true;
     this.volumeMat.uniforms.uDim.value = g.dim;
     const size = g.box[3];
@@ -867,7 +1014,8 @@ export class ValenceScene {
     if (!on || this.flat || mag < 0.05) {
       this.dipoleArrow.visible = false;
     } else {
-      const { centre } = this.bounds();
+      this.measure();
+      const centre = this.stageCentre;
       // chemists draw the arrow toward the negative end
       const dir = new THREE.Vector3(-d[0], -d[1], -d[2]).normalize();
       const len = Math.min(0.9 + mag * 0.7, 5);
@@ -923,13 +1071,14 @@ export class ValenceScene {
     const n = l.elements.length;
     const color = new Float32Array(n * 3);
     const radius = new Float32Array(n);
+    const state = new Float32Array(n);
     let rmax = 1;
     for (let i = 0; i < n; i++) {
       const c = this.colors.get(l.elements[i]) ?? this.colors.get(0)!;
-      // brighten so dark-grey carbon reads against the ground
-      color[i * 3] = Math.min(c.r * 1.35 + 0.03, 1);
-      color[i * 3 + 1] = Math.min(c.g * 1.35 + 0.03, 1);
-      color[i * 3 + 2] = Math.min(c.b * 1.35 + 0.03, 1);
+      color[i * 3] = c.r;
+      color[i * 3 + 1] = c.g;
+      color[i * 3 + 2] = c.b;
+      state[i] = this.kind(l.elements[i]) & 8;
       radius[i] = Math.min(this.info(l.elements[i]).rcov * 0.5, a * 0.19);
       rmax = Math.max(rmax, Math.hypot(l.positions[i * 3], l.positions[i * 3 + 1], l.positions[i * 3 + 2]));
     }
@@ -939,7 +1088,7 @@ export class ValenceScene {
     g.setAttribute("aColor", new THREE.InstancedBufferAttribute(color, 3));
     g.setAttribute("aRadius", new THREE.InstancedBufferAttribute(radius, 1));
     g.setAttribute("aAo", new THREE.InstancedBufferAttribute(new Float32Array(n).fill(1), 1));
-    g.setAttribute("aState", new THREE.InstancedBufferAttribute(new Float32Array(n), 1));
+    g.setAttribute("aState", new THREE.InstancedBufferAttribute(state, 1));
     this.latticeAtoms.count = n;
     const seg = new Float32Array(l.bonds.length * 3);
     for (let k = 0; k < l.bonds.length; k++) {
@@ -1480,7 +1629,7 @@ export class ValenceScene {
       if (info.implicitH > 0) text += "H" + (sub[info.implicitH] ?? String(info.implicitH));
       if (info.charge !== 0) text += (Math.abs(info.charge) > 1 ? Math.abs(info.charge) : "") + (info.charge > 0 ? "+" : "−");
       if (info.isotope > 0) text = String(info.isotope) + text;
-      this.flatDefs.push({ text, cls: "tag tag-atom", atom: i });
+      this.flatDefs.push({ text, cls: "tag tag-atom", atom: i, z });
     }
   }
 
@@ -1531,6 +1680,7 @@ export class ValenceScene {
         if (def.kind) t.el.dataset.kind = def.kind;
         else delete t.el.dataset.kind;
         if (t.el.textContent !== def.text) t.el.textContent = def.text;
+        t.el.style.color = def.z === undefined || def.z === 1 || def.z === 6 ? "" : swatch(this.info(def.z).color);
         t.atom = def.atom;
         t.bond = def.bond;
         t.lift = def.lift ?? 0;
@@ -1606,21 +1756,45 @@ export class ValenceScene {
       return h - 3 - ((v - lo) / span) * (h - 8);
     };
     const x = (i: number) => (i / (Math.max(n, 48) - 1)) * (w - 4) + 2;
-    const grad = ctx.createLinearGradient(0, 0, w, 0);
-    grad.addColorStop(0, "#ff5470");
-    grad.addColorStop(0.35, "#ffb84d");
-    grad.addColorStop(1, "#35e0d0");
-    ctx.beginPath();
-    ctx.moveTo(x(0), y(0));
-    for (let i = 1; i < n; i++) ctx.lineTo(x(i), y(i));
-    ctx.strokeStyle = grad;
-    ctx.lineWidth = 1.6;
+    const line = new Path2D();
+    line.moveTo(x(0), y(0));
+    for (let i = 1; i < n; i++) line.lineTo(x(i), y(i));
+    const area = new Path2D(line);
+    area.lineTo(x(n - 1), h);
+    area.lineTo(x(0), h);
+    const fade = ctx.createLinearGradient(0, 0, 0, h);
+    fade.addColorStop(0, "rgba(255,255,255,0.16)");
+    fade.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = fade;
+    ctx.fill(area);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.5;
     ctx.lineJoin = "round";
-    ctx.stroke();
+    ctx.stroke(line);
     ctx.beginPath();
-    ctx.arc(x(n - 1), y(n - 1), 2.6, 0, Math.PI * 2);
-    ctx.fillStyle = "#35e0d0";
+    ctx.arc(x(n - 1), y(n - 1), 2.5, 0, Math.PI * 2);
+    ctx.fillStyle = INK;
     ctx.fill();
+  }
+
+  // ------------------------------------------------------------------ scale bar
+
+  attachScale(el: HTMLElement | null) {
+    this.scaleEl = el;
+    this.dirty = true;
+  }
+
+  /** A true length at the depth of the molecule's centre, in a round number of angstroms. */
+  private drawScale() {
+    const el = this.scaleEl;
+    const dist = this.camera.position.distanceTo(this.controls.target);
+    const px = this.dom.clientHeight / (2 * dist * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
+    if (this.flat) this.tagLayer.style.setProperty("--atom", `${THREE.MathUtils.clamp(px * 0.3, 13, 34).toFixed(1)}px`);
+    if (!el) return;
+    const len = [0.5, 1, 2, 5, 10, 20, 50].find((v) => v * px >= 44) ?? 50;
+    el.style.width = `${(len * px).toFixed(1)}px`;
+    const text = `${len} Å`;
+    if (el.dataset.label !== text) el.dataset.label = text;
   }
 
   private traceFloor(): number {

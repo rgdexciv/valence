@@ -1,7 +1,6 @@
 //! Element data for Z = 1..86.
 //! Masses: IUPAC abridged. Electronegativity: Pauling. Covalent radii: Cordero et al. 2008.
-//! Van der Waals radii: Bondi (main group) and Alvarez 2013 (metals). Colours: Jmol/CPK,
-//! with carbon darkened and hydrogen cooled for a dark canvas.
+//! Van der Waals radii: Bondi (main group) and Alvarez 2013 (metals). Colours: Jmol/CPK.
 
 use crate::topology::custom;
 
@@ -26,14 +25,14 @@ pub const CUSTOM_BASE: u16 = 200;
 
 static T: [Row; 87] = [
     ("*", "Attachment point", 0.0, 0.0, 0.31, 1.20, 0, 0, 0x8A97B2),
-    ("H", "Hydrogen", 1.008, 2.20, 0.31, 1.20, 1, 1, 0xF2F6FF),
+    ("H", "Hydrogen", 1.008, 2.20, 0.31, 1.20, 1, 1, 0xFFFFFF),
     ("He", "Helium", 4.0026, 0.0, 0.28, 1.40, 18, 1, 0xD9FFFF),
     ("Li", "Lithium", 6.94, 0.98, 1.28, 1.82, 1, 2, 0xCC80FF),
     ("Be", "Beryllium", 9.0122, 1.57, 0.96, 1.53, 2, 2, 0xC2FF00),
     ("B", "Boron", 10.81, 2.04, 0.84, 1.92, 13, 2, 0xFFB5B5),
-    ("C", "Carbon", 12.011, 2.55, 0.76, 1.70, 14, 2, 0x5F6878),
-    ("N", "Nitrogen", 14.007, 3.04, 0.71, 1.55, 15, 2, 0x3D6BFF),
-    ("O", "Oxygen", 15.999, 3.44, 0.66, 1.52, 16, 2, 0xFF3B3B),
+    ("C", "Carbon", 12.011, 2.55, 0.76, 1.70, 14, 2, 0x909090),
+    ("N", "Nitrogen", 14.007, 3.04, 0.71, 1.55, 15, 2, 0x3050F8),
+    ("O", "Oxygen", 15.999, 3.44, 0.66, 1.52, 16, 2, 0xFF0D0D),
     ("F", "Fluorine", 18.998, 3.98, 0.57, 1.47, 17, 2, 0x90E050),
     ("Ne", "Neon", 20.180, 0.0, 0.58, 1.54, 18, 2, 0xB3E3F5),
     ("Na", "Sodium", 22.990, 0.93, 1.66, 2.27, 1, 3, 0xAB5CF2),

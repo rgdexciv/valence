@@ -183,23 +183,34 @@ impl Workspace {
         // one stick per bond line: double and triple bonds draw as parallel lines
         self.stick_meta.clear();
         self.stick_ref.clear();
+        let rings = self.mol.rings();
         for (bi, &(a, b, o)) in bonds.iter().enumerate() {
             let lines = match o {
                 2 | AROMATIC => 2,
                 3 => 3,
                 _ => 1,
             };
-            let rf = self
-                .mol
-                .nbrs(a)
-                .into_iter()
-                .filter(|&w| w != b)
-                .find(|&w| o != AROMATIC || self.mol.atom(w).aromatic)
+            // second lines of ring bonds go inside the smallest ring they belong to
+            let inside = rings
+                .iter()
+                .filter_map(|r| {
+                    let k = r.iter().position(|&w| w == a)?;
+                    let (next, prev) = (r[(k + 1) % r.len()], r[(k + r.len() - 1) % r.len()]);
+                    match b {
+                        _ if b == next => Some((r.len(), prev)),
+                        _ if b == prev => Some((r.len(), next)),
+                        _ => None,
+                    }
+                })
+                .min()
+                .map(|x| x.1);
+            let rf = inside
                 .or_else(|| self.mol.nbrs(a).into_iter().find(|&w| w != b))
                 .or_else(|| self.mol.nbrs(b).into_iter().find(|&w| w != a));
             for s in 0..lines {
                 let thin = o == AROMATIC && s == 1;
-                self.stick_meta.extend_from_slice(&[a as u32, b as u32, bi as u32, (o as u32) << 8 | (s as u32) << 4 | thin as u32]);
+                let ring = inside.is_some();
+                self.stick_meta.extend_from_slice(&[a as u32, b as u32, bi as u32, (o as u32) << 8 | (s as u32) << 4 | (ring as u32) << 1 | thin as u32]);
                 self.stick_ref.push(rf.map(|w| w as u32).unwrap_or(u32::MAX));
             }
         }
@@ -226,10 +237,13 @@ impl Workspace {
             let (order, slot) = ((flags >> 8) as u8, ((flags >> 4) & 15) as f64);
             let (pa, pb) = (self.mol.atom(a).pos, self.mol.atom(b).pos);
             let mut off = [0.0; 3];
+            // how much shorter each end of an inner line is
+            let mut trim = 0.0;
             if order != 1 {
                 let axis = unit(sub(pb, pa));
                 let rf = self.stick_ref[s];
-                let side = if self.flat {
+                let in_ring = flags & 2 != 0;
+                let side = if self.flat && !in_ring {
                     // on the drafting grid the parallel lines must stay in the plane
                     unit([-axis[1], axis[0], 0.0])
                 } else if rf != u32::MAX {
@@ -243,14 +257,21 @@ impl Workspace {
                 } else {
                     perp(axis)
                 };
+                let inner = slot > 0.5 && (order == AROMATIC || (order == 2 && self.flat && in_ring));
+                if inner {
+                    trim = 0.17;
+                }
                 let d = match order {
+                    // skeletal drawings keep one line on the ring and put the other inside it
+                    2 if self.flat && in_ring => slot * 0.21,
                     2 => (slot - 0.5) * 0.24,
                     3 => (slot - 1.0) * 0.22,
                     _ => slot * 0.24, // aromatic: full line plus an inner companion
                 };
                 off = scale(side, d);
             }
-            let (s0, s1) = (add(pa, off), add(pb, off));
+            let along = scale(unit(sub(pb, pa)), trim);
+            let (s0, s1) = (add(add(pa, off), along), sub(add(pb, off), along));
             for c in 0..3 {
                 self.stick_buf[s * 6 + c] = s0[c] as f32;
                 self.stick_buf[s * 6 + 3 + c] = s1[c] as f32;

@@ -2,24 +2,15 @@
 
 import { useEffect, useRef } from "react";
 import type { MetalCentre } from "@/wasm/engine";
-import type { ViewMode } from "@/canvas/scene";
-import { deleteSelection, getScene, ringFlip, setBondOrder, setCharge, setIsotope, setView, toggleDipole, useWorkspace } from "@/store/workspace";
+import { deleteSelection, getScene, ringFlip, setBondOrder, setCharge, setIsotope, toggleDipole, useWorkspace } from "@/store/workspace";
 import { Formula, Icon, PointGroup, Row, Section } from "./ui";
 
 const TERMS: { label: string; color: string }[] = [
-  { label: "Bond stretch", color: "#35e0d0" },
-  { label: "Angle bend", color: "#6fb1ff" },
-  { label: "Torsion", color: "#ffb84d" },
-  { label: "Out of plane", color: "#c5d1ea" },
-  { label: "Steric (van der Waals)", color: "#ff5470" },
-];
-
-const RENDERINGS: { id: ViewMode; label: string }[] = [
-  { id: "sticks", label: "Sticks" },
-  { id: "fill", label: "Filled" },
-  { id: "cloud", label: "Cloud" },
-  { id: "surface", label: "Surface" },
-  { id: "orbital", label: "Orbitals" },
+  { label: "Bond stretch", color: "#f4f4f5" },
+  { label: "Angle bend", color: "#b3b3ba" },
+  { label: "Torsion", color: "#7d7d86" },
+  { label: "Out of plane", color: "#4f4f57" },
+  { label: "Steric clash", color: "#f0525a" },
 ];
 
 export function Inspector() {
@@ -35,7 +26,8 @@ export function Inspector() {
   const open = useWorkspace((s) => s.inspectorOpen);
   const ready = useWorkspace((s) => s.ready);
   const latticeOn = useWorkspace((s) => s.latticeOn);
-  const view = useWorkspace((s) => s.view);
+  const focus = useWorkspace((s) => s.focus);
+  const title = useWorkspace((s) => s.title);
   const trace = useRef<HTMLCanvasElement>(null);
 
   // re-attach when the panel opens too: a hidden canvas has no size to draw into
@@ -43,7 +35,7 @@ export function Inspector() {
     if (!ready || flat) return;
     getScene()?.attachTrace(trace.current);
     return () => getScene()?.attachTrace(null);
-  }, [ready, flat, open]);
+  }, [ready, flat, open, focus]);
 
   if (latticeOn) return null;
   const s = summary;
@@ -56,23 +48,25 @@ export function Inspector() {
   return (
     <aside
       aria-label="Molecule inspector"
-      style={{ "--d": "120ms" } as React.CSSProperties}
-      className={`glass enter absolute z-10 flex-col lg:bottom-[76px] lg:right-3 lg:top-[76px] lg:flex lg:w-[296px] max-lg:inset-x-3 max-lg:bottom-[76px] max-lg:max-h-[56vh] ${open ? "flex" : "hidden"}`}
+      className={`dock z-10 flex-col max-xl:absolute max-xl:bottom-0 max-xl:right-0 max-xl:z-30 max-md:inset-x-0 max-md:max-h-[62%] max-md:border-t md:w-[300px] md:shrink-0 md:border-l md:max-xl:top-0 ${open ? "max-xl:flex" : "max-xl:hidden"} ${focus ? "xl:hidden" : "xl:flex"}`}
     >
       <div className="scroll min-h-0 flex-1">
-        <section className="px-3 pb-3 pt-3">
+        <section className="px-4 py-4">
           {empty ? (
             <>
-              <h1 className="text-[20px] font-semibold leading-tight">Empty grid</h1>
+              <h1 className="text-[20px] font-bold leading-tight tracking-[-0.02em]">Empty grid</h1>
               <p className="mt-1 text-[13px] text-ink-2">Pick an element on the left and click the grid, or paste a SMILES string below.</p>
             </>
           ) : (
             <>
-              <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.01em]" data-testid="formula">
-                <Formula value={s.formula} charge={s.charge} />
-              </h1>
-              <p className="num mt-1 text-[12.5px] text-ink-2">
-                {s.mw.toFixed(2)} g/mol, {s.atoms} atoms{s.components > 1 ? `, ${s.components} molecules` : ""}
+              <h1 className="text-[20px] font-bold leading-tight tracking-[-0.02em]">{title ? title.name : <Formula value={s.formula} charge={s.charge} />}</h1>
+              <p className="num mt-1.5 flex flex-wrap gap-x-2.5 text-ink-2">
+                <span className={title ? "font-bold text-ink" : "sr-only"} data-testid="formula">
+                  <Formula value={s.formula} charge={s.charge} />
+                </span>
+                <span>
+                  {s.mw.toFixed(2)} g/mol, {s.atoms} atoms{s.components > 1 ? `, ${s.components} molecules` : ""}
+                </span>
               </p>
               {flat && <p className="mt-2 text-[13px] text-ink-2">A flat sketch. Hydrogens are implied. Fold it to see its real shape.</p>}
             </>
@@ -81,35 +75,25 @@ export function Inspector() {
 
         {!flat && !empty && (
           <>
-            <div className="border-t border-line px-3 py-3 lg:hidden">
-              <h2 className="label mb-2">Rendering</h2>
-              <div className="flex flex-wrap gap-1" role="group" aria-label="Rendering">
-                {RENDERINGS.map((v) => (
-                  <button key={v.id} className="ctl ctl-quiet !min-h-9" data-on={view === v.id} aria-pressed={view === v.id} onClick={() => setView(v.id)}>
-                    {v.label}
-                  </button>
-                ))}
-              </div>
-            </div>
             <Section
               title="Strain energy"
               action={
                 <span className="flex items-center gap-1.5 text-[12px] text-ink-2" data-testid="solver-state">
-                  <span className={`h-1.5 w-1.5 rounded-full ${live.settled ? "bg-neon" : "bg-heat"}`} />
+                  <span className={`h-1.5 w-1.5 rounded-full ${live.settled ? "bg-ink-3" : "bg-signal"}`} />
                   {live.settled ? "At rest" : "Relaxing"}
                 </span>
               }
             >
               <div className="flex items-baseline gap-1.5">
-                <span className="num text-[26px] font-medium leading-none" data-testid="energy">
+                <span className="num text-[34px] font-semibold leading-none tracking-[-0.03em]" data-testid="energy">
                   {energy.toFixed(2)}
                 </span>
                 <span className="text-[12px] text-ink-2">kcal/mol</span>
               </div>
-              <canvas ref={trace} className="mt-2 h-11 w-full" aria-label="Energy while the solver relaxes the molecule" role="img" />
+              <canvas ref={trace} className="mt-3 h-14 w-full" aria-label="Energy while the solver relaxes the molecule" role="img" />
               {total > 0.005 && (
                 <>
-                  <div className="mt-2 flex h-1.5 overflow-hidden rounded-full bg-raised" aria-hidden="true">
+                  <div className="mt-2 flex h-1 gap-px overflow-hidden bg-ground" aria-hidden="true">
                     {positive.map((t, i) => (
                       <span key={i} style={{ width: `${(t / total) * 100}%`, background: TERMS[i].color }} />
                     ))}
@@ -117,7 +101,7 @@ export function Inspector() {
                   <ul className="mt-2 space-y-0.5">
                     {TERMS.map((t, i) => (
                       <li key={t.label} className="flex items-center gap-2 text-[12.5px]">
-                        <span className="h-2 w-2 rounded-[2px]" style={{ background: t.color }} />
+                        <span className="h-2 w-2 rounded-full" style={{ background: t.color }} />
                         <span className="text-ink-2">{t.label}</span>
                         <span className="num ml-auto">{(terms[i] ?? 0).toFixed(2)}</span>
                       </li>
@@ -147,12 +131,12 @@ export function Inspector() {
                 <div className="flex flex-wrap gap-1">
                   {s.stereo?.map((c) => (
                     <button key={`a${c.atom}`} className="ctl ctl-quiet !min-h-7 !px-2 text-[12px]" onClick={() => getScene()?.select(c.atom, null)}>
-                      <span className="num font-semibold text-neon">{c.label}</span> atom {c.atom + 1}
+                      <span className="num font-bold">{c.label}</span> atom {c.atom + 1}
                     </button>
                   ))}
                   {s.ez?.map((c) => (
                     <button key={`b${c.a}-${c.b}`} className="ctl ctl-quiet !min-h-7 !px-2 text-[12px]" onClick={() => getScene()?.select(-1, [c.a, c.b])}>
-                      <span className="num font-semibold text-heat">{c.label}</span> bond {c.a + 1}–{c.b + 1}
+                      <span className="num font-bold">{c.label}</span> bond {c.a + 1}–{c.b + 1}
                     </button>
                   ))}
                 </div>
@@ -296,15 +280,15 @@ function Torsion({ profile, angle }: { profile: number[]; angle: number | null }
         <span className="num text-[12.5px]">{barrier > 99 ? "> 99" : barrier.toFixed(1)} kcal/mol</span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="mt-1 w-full" role="img" aria-label={`Energy against dihedral angle; barrier ${barrier.toFixed(1)} kilocalories per mole`}>
-        <line x1="0" y1={H - 6} x2={W} y2={H - 6} stroke="#94acdc47" />
+        <line x1="0" y1={H - 6} x2={W} y2={H - 6} stroke="#ffffff3d" />
         {[0, 0.25, 0.5, 0.75, 1].map((f) => (
-          <line key={f} x1={f * W} y1={H - 9} x2={f * W} y2={H - 3} stroke="#94acdc47" />
+          <line key={f} x1={f * W} y1={H - 9} x2={f * W} y2={H - 3} stroke="#ffffff3d" />
         ))}
-        <path d={d} fill="none" stroke="#ffb84d" strokeWidth="1.6" strokeLinejoin="round" />
+        <path d={d} fill="none" stroke="#f4f4f5" strokeWidth="1.6" strokeLinejoin="round" />
         {mark !== null && (
           <>
-            <line x1={mark} y1="2" x2={mark} y2={H - 6} stroke="#35e0d0" strokeWidth="1.4" />
-            <circle cx={mark} cy={y(profile[Math.min(71, Math.max(0, Math.round(((angle! + 180) / 360) * 72)))])} r="3.2" fill="#35e0d0" />
+            <line x1={mark} y1="2" x2={mark} y2={H - 6} stroke="#7cc4ff" strokeWidth="1.4" />
+            <circle cx={mark} cy={y(profile[Math.min(71, Math.max(0, Math.round(((angle! + 180) / 360) * 72)))])} r="3.4" fill="#7cc4ff" />
           </>
         )}
       </svg>
@@ -323,8 +307,15 @@ function Metal({ m }: { m: MetalCentre }) {
   const lo = Math.min(...m.levels.map((l) => l.e));
   const hi = Math.max(...m.levels.map((l) => l.e));
   const span = Math.max(hi - lo, 0.2);
-  const H = 104;
-  const y = (e: number) => 12 + (1 - (e - lo) / span) * (H - 30);
+  // to scale, except that levels too close to read apart are nudged to a legible distance
+  const at = new Map<number, number>();
+  let last = -Infinity;
+  for (const l of [...m.levels].sort((a, b) => b.e - a.e)) {
+    last = Math.max(16 + (1 - (l.e - lo) / span) * 70, last + 25);
+    at.set(l.e, last);
+  }
+  const H = last + 10;
+  const y = (e: number) => at.get(e) ?? 0;
   const roman = ["0", "I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
   const ox = m.oxidation >= 0 && m.oxidation < roman.length ? roman[m.oxidation] : String(m.oxidation);
   return (
@@ -349,7 +340,7 @@ function Metal({ m }: { m: MetalCentre }) {
               const x0 = 150 - (l.orbitals * (w + gap) - gap) / 2;
               return (
                 <g key={l.label}>
-                  <text x="6" y={y(l.e) + 4} fill="#a3aec6" fontSize="11" fontFamily="var(--font-mono)">
+                  <text x="6" y={y(l.e) + 4} fill="#a9a9b1" fontSize="11.5" fontWeight="600">
                     {l.label.replace(/2/g, "²")}
                   </text>
                   {Array.from({ length: l.orbitals }, (_, k) => {
@@ -358,9 +349,9 @@ function Metal({ m }: { m: MetalCentre }) {
                     const x = x0 + k * (w + gap);
                     return (
                       <g key={k}>
-                        <line x1={x} y1={y(l.e)} x2={x + w} y2={y(l.e)} stroke="#e8edf7" strokeWidth="1.6" />
-                        {e >= 1 && <path d={`M${x + 10} ${y(l.e) - 2} v-11 m-3 3 l3 -3 l3 3`} stroke="#35e0d0" strokeWidth="1.5" fill="none" />}
-                        {e === 2 && <path d={`M${x + 20} ${y(l.e) - 13} v11 m-3 -3 l3 3 l3 -3`} stroke="#ffb84d" strokeWidth="1.5" fill="none" />}
+                        <line x1={x} y1={y(l.e)} x2={x + w} y2={y(l.e)} stroke="#84848d" strokeWidth="1.6" />
+                        {e >= 1 && <path d={`M${x + 10} ${y(l.e) - 2} v-11 m-3 3 l3 -3 l3 3`} stroke="#f4f4f5" strokeWidth="1.5" fill="none" />}
+                        {e === 2 && <path d={`M${x + 20} ${y(l.e) - 13} v11 m-3 -3 l3 3 l3 -3`} stroke="#f4f4f5" strokeWidth="1.5" fill="none" />}
                       </g>
                     );
                   })}

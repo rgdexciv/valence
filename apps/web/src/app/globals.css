@@ -2,32 +2,29 @@
 
 /*
   Valence design tokens.
-  Ground is the brief's #0B0F19. The three accents are spectral: colour encodes energy.
-  cyan  = low energy, selection, primary action
-  amber = rising strain, negative orbital phase
-  red   = clash, error, eclipsed
+  The interface is achromatic on black, so the only colour on screen is chemistry: element
+  colours, orbital phases, and one signal colour for what the user is touching.
 */
 @theme inline {
-  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-plex-mono), ui-monospace, "SFMono-Regular", monospace;
+  --font-sans: var(--font-ui), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-code), ui-monospace, "SFMono-Regular", monospace;
 
-  --color-ground: #0b0f19;
-  --color-panel: #101624;
-  --color-raised: #182033;
-  --color-raised-2: #212b42;
-  --color-line: #94acdc24;
-  --color-line-strong: #94acdc47;
-  --color-ink: #e8edf7;
-  --color-ink-2: #a3aec6;
-  --color-ink-3: #74809b;
-  --color-neon: #35e0d0;
-  --color-neon-ink: #04231f;
-  --color-heat: #ffb84d;
-  --color-strain: #ff5470;
+  --color-ground: #000000;
+  --color-panel: #08080a;
+  --color-raised: #131316;
+  --color-raised-2: #212126;
+  --color-line: #ffffff17;
+  --color-line-strong: #ffffff2e;
+  --color-ink: #f4f4f5;
+  --color-ink-2: #a9a9b1;
+  --color-ink-3: #84848d;
+  --color-signal: #7cc4ff;
+  --color-alert: #f0727a;
 
-  --radius-panel: 14px;
-  --radius-ctl: 8px;
-  --radius-chip: 6px;
+  --radius-ctl: 7px;
+  --radius-float: 12px;
+
+  --breakpoint-xl: 1240px;
 
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-move: cubic-bezier(0.25, 1, 0.5, 1);
@@ -36,13 +33,15 @@
 html,
 body {
   height: 100%;
+  color-scheme: dark;
 }
 
 body {
   background: var(--color-ground);
   color: var(--color-ink);
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: 13px;
+  font-weight: 500;
   line-height: 1.45;
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
@@ -50,43 +49,38 @@ body {
 }
 
 ::selection {
-  background: #35e0d055;
+  background: #7cc4ff4d;
 }
 
-/* Component classes live in the components layer so Tailwind utilities (hidden, lg:hidden,
+/* Component classes live in the components layer so Tailwind utilities (hidden, xl:hidden,
    padding overrides) still win over them. */
 @layer components {
-  /* Glass panel: translucent so the molecule's glow reads through it. */
-  .glass {
-    background: #101624d9;
-    border: 1px solid var(--color-line);
-    border-radius: var(--radius-panel);
-    box-shadow:
-      0 1px 0 0 #ffffff0a inset,
-      0 18px 40px -18px #000000c0;
-    backdrop-filter: blur(14px) saturate(1.3);
-    -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  /* Docked chrome: flat, separated by hairlines only. */
+  .dock {
+    background: var(--color-panel);
+    border: 0 solid var(--color-line);
   }
 
-  @media (forced-colors: active) {
-    .glass {
-      border: 1px solid CanvasText;
-    }
+  /* Surfaces that float over the stage. */
+  .float {
+    background: #0b0b0e;
+    border: 1px solid var(--color-line-strong);
+    border-radius: var(--radius-float);
+    box-shadow: 0 16px 48px -12px #000000;
   }
 
-  /* Controls */
   .ctl {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 7px;
     min-height: 34px;
-    padding: 0 10px;
+    padding: 0 11px;
     border-radius: var(--radius-ctl);
     border: 1px solid transparent;
     color: var(--color-ink-2);
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 600;
     white-space: nowrap;
     touch-action: manipulation;
     transition-property: background-color, color, border-color, scale;
@@ -95,64 +89,72 @@ body {
   }
   .ctl:focus-visible,
   .cell:focus-visible,
+  .tool:focus-visible,
   .field:focus-visible {
-    outline: 2px solid var(--color-neon);
-    outline-offset: 2px;
+    outline: 2px solid var(--color-signal);
+    outline-offset: 1px;
   }
-  .ctl:not(:disabled):active {
+  .ctl:not(:disabled):active,
+  .cell:not(:disabled):active {
     scale: 0.96;
   }
   .ctl:disabled {
-    opacity: 0.4;
+    opacity: 0.38;
     cursor: not-allowed;
   }
   .ctl[data-on="true"] {
     background: var(--color-raised-2);
     color: var(--color-ink);
-    border-color: var(--color-line-strong);
-  }
-  .ctl-solid {
-    background: var(--color-neon);
-    color: var(--color-neon-ink);
-    font-weight: 600;
-    box-shadow: 0 0 22px -6px #35e0d0b0;
   }
   .ctl-quiet {
     background: var(--color-raised);
     color: var(--color-ink);
     border-color: var(--color-line);
   }
-  @media (hover: hover) and (pointer: fine) {
-    .ctl:not(:disabled):hover {
-      background: var(--color-raised);
-      color: var(--color-ink);
-    }
-    .ctl[data-on="true"]:not(:disabled):hover {
-      background: var(--color-raised-2);
-    }
-    .ctl-solid:not(:disabled):hover {
-      background: #5cecdf;
-      color: var(--color-neon-ink);
-    }
-    .ctl-quiet:not(:disabled):hover {
-      background: var(--color-raised-2);
-    }
-    .cell:not(:disabled):hover {
-      border-color: var(--cell, var(--color-line-strong));
-      background: var(--color-raised-2);
-    }
-    .row:hover {
-      background: #94acdc12;
-    }
+  .ctl-quiet[data-on="true"] {
+    background: var(--color-ink);
+    color: #000000;
+  }
+  .ctl-solid {
+    background: var(--color-ink);
+    color: #000000;
   }
 
-  /* Element cell (dock palette and periodic table) */
+  /* Tool rail */
+  .tool {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 4px;
+    width: 52px;
+    height: 52px;
+    border-radius: 9px;
+    color: var(--color-ink-2);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+    touch-action: manipulation;
+    transition-property: background-color, color;
+    transition-duration: 140ms;
+  }
+  .tool:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+  }
+  .tool[data-on="true"] {
+    background: var(--color-ink);
+    color: #000000;
+  }
+
+  /* Element key: the symbol beside a small lit ball in the element's colour */
   .cell {
     position: relative;
-    display: grid;
-    place-items: center;
-    border-radius: var(--radius-chip);
-    border: 1px solid var(--color-line);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border-radius: var(--radius-ctl);
+    border: 1px solid transparent;
     background: var(--color-raised);
     color: var(--color-ink);
     font-weight: 600;
@@ -161,36 +163,47 @@ body {
     transition-duration: 140ms;
     transition-timing-function: var(--ease-out);
   }
-  .cell::after {
-    content: "";
-    position: absolute;
-    left: 5px;
-    right: 5px;
-    bottom: 3px;
-    height: 2px;
-    border-radius: 2px;
-    background: var(--cell, transparent);
-    opacity: 0.9;
-  }
-  .cell:not(:disabled):active {
-    scale: 0.96;
-  }
   .cell[data-on="true"] {
-    border-color: var(--color-neon);
-    background: #35e0d01f;
-    box-shadow: 0 0 18px -6px #35e0d0a0;
+    border-color: var(--color-ink);
+    background: var(--color-raised-2);
   }
   .cell:disabled {
     opacity: 0.35;
+  }
+  .ball {
+    flex: none;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 36% 28%, #ffffff 0%, var(--ball) 38%, color-mix(in oklab, var(--ball), #000000 62%) 100%);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .ctl:not(:disabled, [data-on="true"]):hover,
+    .tool:not(:disabled, [data-on="true"]):hover {
+      background: var(--color-raised);
+      color: var(--color-ink);
+    }
+    .ctl-quiet:not(:disabled, [data-on="true"]):hover,
+    .cell:not(:disabled):hover {
+      background: var(--color-raised-2);
+    }
+    .ctl-solid:not(:disabled):hover {
+      background: #ffffff;
+      color: #000000;
+    }
+    .row:hover {
+      background: var(--color-raised);
+    }
   }
 
   .field {
     width: 100%;
     min-height: 36px;
-    padding: 0 10px;
+    padding: 0 11px;
     border-radius: var(--radius-ctl);
-    border: 1px solid var(--color-line-strong);
-    background: #0b0f19cc;
+    border: 1px solid #ffffff5c;
+    background: var(--color-ground);
     color: var(--color-ink);
     font-size: 13px;
   }
@@ -200,20 +213,24 @@ body {
 
   .label {
     font-size: 12px;
-    font-weight: 500;
+    font-weight: 600;
     color: var(--color-ink-2);
   }
 
   .num {
-    font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
+  }
+  .code {
+    font-family: var(--font-mono);
+    font-weight: 400;
+    font-variant-ligatures: none;
   }
 
   .scroll {
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
-    scrollbar-color: #94acdc40 transparent;
+    scrollbar-color: #ffffff2e transparent;
   }
 
   /* Labels drawn over the canvas */
@@ -224,68 +241,65 @@ body {
     pointer-events: none;
     white-space: nowrap;
     will-change: transform;
-    font-weight: 600;
-    font-size: 13px;
     line-height: 1;
-    text-shadow:
-      0 0 6px #0b0f19,
-      0 0 2px #0b0f19;
   }
   .tag-atom {
-    padding: 2px 3px;
-    border-radius: 4px;
-    background: #0b0f19;
+    padding: 0.14em 0.2em;
+    /* set by the scene so letters keep their proportion to the bonds at any zoom */
+    font-size: var(--atom, 20px);
+    font-weight: 600;
+    background: var(--color-ground);
   }
   .tag-chip {
-    padding: 3px 6px;
+    padding: 4px 8px;
     border-radius: 999px;
-    font-size: 11px;
-    font-family: var(--font-mono);
-    color: var(--color-neon-ink);
-    background: var(--color-neon);
-    text-shadow: none;
-    box-shadow: 0 0 14px -2px #35e0d0b0;
+    font-size: 12px;
+    font-weight: 700;
+    color: #000000;
+    background: var(--color-ink);
+    box-shadow: 0 0 0 3px #00000080;
   }
   .tag-chip[data-kind="ez"] {
-    background: var(--color-heat);
-    box-shadow: 0 0 14px -2px #ffb84db0;
-    color: #2b1a00;
+    color: var(--color-ink);
+    background: #000000;
+    box-shadow: 0 0 0 1.5px var(--color-ink);
   }
   .tag-read {
-    padding: 4px 8px;
+    padding: 6px 10px;
     border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: #000000;
+    background: var(--color-signal);
+  }
+
+  /* Scale bar: a ruler tick at each end, its length written above */
+  .scale {
+    height: 5px;
+    border: 1px solid var(--color-ink-2);
+    border-top: 0;
+  }
+  .scale::before {
+    content: attr(data-label);
+    position: absolute;
+    bottom: 9px;
+    left: 0;
     font-size: 12px;
-    font-family: var(--font-mono);
-    color: var(--color-ink);
-    background: #101624f2;
-    border: 1px solid var(--color-line-strong);
-    text-shadow: none;
-  }
-
-}
-
-/* Panels enter once when the workbench first loads; reduced motion keeps only the fade. */
-@keyframes panel-in {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-    filter: blur(4px);
+    font-variant-numeric: tabular-nums;
+    color: var(--color-ink-2);
   }
 }
+
 @keyframes fade-in {
   from {
     opacity: 0;
   }
 }
+
 @layer components {
   .enter {
-    animation: fade-in 300ms var(--ease-out) both;
-    animation-delay: var(--d, 0ms);
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .enter {
-      animation-name: panel-in;
-    }
+    animation: fade-in 260ms var(--ease-out) both;
   }
 
   /* Sheets (atlas, periodic table, dialogs) */
@@ -309,15 +323,14 @@ body {
       transform: translateX(-16px);
     }
     .sheet[data-open="false"][data-from="bottom"] {
-      transform: translateY(16px);
+      transform: translateY(12px);
     }
     .sheet[data-open="false"][data-from="center"] {
       transform: scale(0.97);
     }
   }
-
 }
 
 input[type="range"] {
-  accent-color: var(--color-neon);
+  accent-color: var(--color-ink);
 }

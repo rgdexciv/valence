@@ -9,7 +9,7 @@ export interface Fragment {
 
 export const FRAGMENTS: { group: string; items: Fragment[] }[] = [
   {
-    group: "Carbon groups",
+    group: "Carbon",
     items: [
       { name: "Methyl", smiles: "*C", formula: "CH3" },
       { name: "Ethyl", smiles: "*CC", formula: "C2H5" },
@@ -21,7 +21,7 @@ export const FRAGMENTS: { group: string; items: Fragment[] }[] = [
     ],
   },
   {
-    group: "Functional groups",
+    group: "Functional",
     items: [
       { name: "Hydroxyl", smiles: "*O", formula: "OH" },
       { name: "Amine", smiles: "*N", formula: "NH2" },
@@ -35,7 +35,7 @@ export const FRAGMENTS: { group: string; items: Fragment[] }[] = [
     ],
   },
   {
-    group: "Ligands for metals",
+    group: "Ligands",
     items: [
       { name: "Chloro", smiles: "*Cl", formula: "Cl" },
       { name: "Ammine", smiles: "*[NH3]", formula: "NH3" },

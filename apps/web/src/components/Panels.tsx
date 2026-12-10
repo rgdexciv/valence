@@ -20,7 +20,8 @@ import {
   useWorkspace,
 } from "@/store/workspace";
 import { message } from "@/wasm/engine";
-import { Row, Section, Sheet, SheetHeader, swatch } from "./ui";
+import { cpk } from "@/lib/swatch";
+import { Row, Section, Sheet, SheetHeader } from "./ui";
 
 // ---------------------------------------------------------------- crystal lattices
 
@@ -53,9 +54,10 @@ export function LatticePanel() {
   const elements = useWorkspace((s) => s.elements);
   const binary = CELLS.find((c) => c.id === l.kind)?.binary ?? false;
   const real = elements.filter((e) => e.z > 0);
+  if (!on) return null;
 
   return (
-    <Sheet open={on} from="left" label="Crystal lattice" className="absolute bottom-[76px] left-3 top-[76px] z-10 flex w-[min(300px,calc(100vw-24px))] flex-col max-lg:top-auto max-lg:max-h-[56vh]">
+    <Sheet open={on} from="left" label="Crystal lattice" className="dock z-20 flex flex-col max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:max-h-[50%] max-md:border-t md:w-[320px] md:shrink-0 md:border-r">
       <SheetHeader title="Crystal lattice" onClose={() => setLattice(null)} />
       <div className="scroll min-h-0 flex-1">
         <Section title="Start from a material">
@@ -162,40 +164,54 @@ export function OrbitalPanel() {
   const selected = useWorkspace((s) => s.atomInfo);
 
   return (
-    <Sheet open={open} from="bottom" label="Orbitals" className="absolute bottom-[76px] left-1/2 z-10 w-[min(560px,calc(100vw-24px))] -translate-x-1/2 lg:left-[calc(50%-14px)]">
-      <div className="flex items-center gap-1 border-b border-line px-2.5 py-2">
-        <button className="ctl !min-h-8" data-on={o.kind === "mo"} aria-pressed={o.kind === "mo"} onClick={() => showOrbital({ kind: "mo" })} data-testid="orb-mo">
+    <Sheet open={open} from="bottom" label="Orbitals" className="float absolute inset-x-2 bottom-[72px] z-10 md:inset-x-auto md:bottom-auto md:left-4 md:top-4 md:w-[284px]">
+      <div className="flex items-center gap-1 border-b border-line p-1.5">
+        <button className="ctl !min-h-8 flex-1" data-on={o.kind === "mo"} aria-pressed={o.kind === "mo"} onClick={() => showOrbital({ kind: "mo" })} data-testid="orb-mo">
           Molecular (π)
         </button>
-        <button className="ctl !min-h-8" data-on={o.kind === "atomic"} aria-pressed={o.kind === "atomic"} onClick={() => showOrbital({ kind: "atomic" })} data-testid="orb-atomic">
+        <button className="ctl !min-h-8 flex-1" data-on={o.kind === "atomic"} aria-pressed={o.kind === "atomic"} onClick={() => showOrbital({ kind: "atomic" })} data-testid="orb-atomic">
           Atomic
         </button>
-        <div className="ml-auto flex items-center gap-3 pr-1 text-[12px] text-ink-2">
-          <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-neon" /> + phase
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-heat" /> − phase
-          </span>
-        </div>
       </div>
       <div className="p-3">
         <p className="text-[15px] font-semibold" data-testid="orb-label">
           {o.label || "Orbital"}
         </p>
         <p className="text-[12.5px] text-ink-2">{o.detail}</p>
+        <p className="mt-2 flex gap-4 text-[12px] text-ink-2">
+          <span className="flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-[#4f93ff]" /> + phase
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-[#f0525a]" /> − phase
+          </span>
+        </p>
         {o.kind === "mo" ? (
-          <div className="mt-2 flex flex-wrap gap-1">
-            {o.energies.map((x, k) => {
-              const rel = k - o.homo;
-              const name = rel === 0 ? "HOMO" : rel === 1 ? "LUMO" : rel < 0 ? `HOMO${rel}` : `LUMO+${rel - 1}`;
-              return (
-                <button key={k} className="ctl ctl-quiet !min-h-8 !px-2.5 text-[12.5px]" data-on={k === o.index} aria-pressed={k === o.index} onClick={() => showOrbital({ kind: "mo", offset: rel })} title={`α ${x >= 0 ? "+" : "−"} ${Math.abs(x).toFixed(3)}β`}>
-                  {name}
-                </button>
-              );
-            })}
-            <p className="mt-1 w-full text-[11.5px] text-ink-3">Hückel theory: each π orbital is a sum of carbon and heteroatom p orbitals. Most bonding first.</p>
+          <div className="mt-3">
+            {/* an orbital energy diagram: highest at the top, with the gap drawn where it is */}
+            <ol className="scroll max-h-[min(340px,38vh)] max-md:max-h-[132px]">
+              {o.energies.map((_, i) => {
+                const k = o.energies.length - 1 - i;
+                const x = o.energies[k];
+                const rel = k - o.homo;
+                const name = rel === 0 ? "HOMO" : rel === 1 ? "LUMO" : rel < 0 ? `HOMO−${-rel}` : `LUMO+${rel - 1}`;
+                return (
+                  <li key={k} className={rel === 1 ? "mb-1 border-b border-line-strong pb-1" : ""}>
+                    <button className="ctl !min-h-7 w-full !justify-between !px-2.5 text-[12.5px]" data-on={k === o.index} aria-pressed={k === o.index} onClick={() => showOrbital({ kind: "mo", offset: rel })}>
+                      {name}
+                      <span className="num font-medium">
+                        {rel <= 0 ? "filled" : "empty"}
+                        <span className="ml-2 inline-block w-[58px] text-right">
+                          {x >= 0 ? "+" : "−"}
+                          {Math.abs(x).toFixed(2)}β
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+            <p className="mt-2 text-[12px] text-ink-3">Hückel theory: each π orbital is a sum of carbon and heteroatom p orbitals.</p>
           </div>
         ) : (
           <div className="mt-2 space-y-1.5">
@@ -279,7 +295,7 @@ export function LabPanel() {
   };
 
   return (
-    <Sheet open={open} from="right" label="Lab session" className="absolute bottom-[76px] right-3 top-[76px] z-30 flex w-[min(380px,calc(100vw-24px))] flex-col">
+    <Sheet open={open} from="right" label="Lab session" className="dock absolute inset-y-0 right-0 z-30 flex w-[min(400px,100%)] flex-col border-l">
       <SheetHeader title="Lab session" onClose={() => setPanel("lab")} />
       <div className="scroll min-h-0 flex-1">
         <Section title="The task">
@@ -310,7 +326,7 @@ export function LabPanel() {
                 </span>
               </Row>
               <Row label="Energy difference">
-                <span className={`num ${lab.dE < -0.005 ? "text-neon" : lab.dE > 0.005 ? "text-heat" : ""}`}>
+                <span className={`num ${lab.dE < -0.005 ? "text-signal" : lab.dE > 0.005 ? "text-alert" : ""}`}>
                   {lab.dE > 0 ? "+" : ""}
                   {lab.dE.toFixed(2)} kcal/mol
                 </span>
@@ -339,7 +355,7 @@ export function LabPanel() {
           {liveAvailable ? (
             <>
               <div className="flex gap-1">
-                <input className="field num" placeholder="Room code" value={room} onChange={(e) => setRoom(e.target.value)} aria-label="Room code" disabled={joined !== null} />
+                <input className="field code" placeholder="Room code" value={room} onChange={(e) => setRoom(e.target.value)} aria-label="Room code" disabled={joined !== null} />
                 {joined ? (
                   <button
                     className="ctl ctl-quiet shrink-0"
@@ -405,7 +421,7 @@ export function LabPanel() {
 
 // ---------------------------------------------------------------- custom element
 
-const SWATCHES = [0x35e0d0, 0xffb84d, 0xff5470, 0x6fb1ff, 0xb7f36b, 0xe8edf7, 0xff8a3d, 0x4fd18b];
+const SWATCHES = [0x2fd6c3, 0xffb02e, 0xff4d6a, 0x5aa9ff, 0xa6e84a, 0xd9dce3, 0xff7a2f, 0x3fca82];
 
 export function CustomElementDialog() {
   const open = useWorkspace((s) => s.panel === "custom");
@@ -415,10 +431,10 @@ export function CustomElementDialog() {
   const shape = ["", "", "linear", "trigonal planar", "tetrahedral", "trigonal bipyramidal", "octahedral", "pentagonal bipyramidal"][f.valence + f.lonePairs] ?? "high coordination";
 
   return (
-    <Sheet open={open} from="center" label="Define a custom element" className="absolute left-1/2 top-1/2 z-40 w-[min(440px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2">
+    <Sheet open={open} from="center" label="Define a custom element" className="float absolute left-1/2 top-1/2 z-40 flex max-h-[calc(100%-24px)] w-[min(460px,calc(100%-24px))] -translate-x-1/2 -translate-y-1/2 flex-col">
       <SheetHeader title="Define a custom element" onClose={() => setPanel("custom")} />
       <form
-        className="scroll max-h-[calc(100dvh-140px)] p-3"
+        className="scroll min-h-0 p-4"
         onSubmit={(e) => {
           e.preventDefault();
           if (defineElement(f)) setPanel("custom");
@@ -469,7 +485,7 @@ export function CustomElementDialog() {
                 key={c}
                 type="button"
                 className="cell h-8 w-8"
-                style={{ background: swatch(c) }}
+                style={{ background: cpk(c) }}
                 data-on={f.color === c}
                 aria-pressed={f.color === c}
                 aria-label={`Colour ${c.toString(16)}`}
@@ -479,7 +495,7 @@ export function CustomElementDialog() {
           </div>
         </fieldset>
         <label className="mt-3 flex items-center gap-2 text-[13px]">
-          <input type="checkbox" checked={f.metal} onChange={(e) => setF({ ...f, metal: e.target.checked })} className="h-4 w-4 accent-[#35e0d0]" />
+          <input type="checkbox" checked={f.metal} onChange={(e) => setF({ ...f, metal: e.target.checked })} className="h-4 w-4 accent-[#f4f4f5]" />
           Behaves like a metal (takes ligands, no automatic hydrogens)
         </label>
         <p className="mt-3 rounded-ctl bg-raised px-3 py-2 text-[12.5px] text-ink-2">
@@ -503,10 +519,10 @@ export function CustomElementDialog() {
 export function Toast() {
   const notice = useWorkspace((s) => s.notice);
   return (
-    <div className="pointer-events-none absolute bottom-[76px] left-1/2 z-50 w-[min(520px,calc(100vw-24px))] -translate-x-1/2" aria-live="polite" role="status">
+    <div className="pointer-events-none absolute left-1/2 top-4 z-50 w-[min(520px,calc(100%-24px))] -translate-x-1/2" aria-live="polite" role="status">
       {notice && (
-        <p key={notice.id} className={`glass enter mx-auto w-fit max-w-full px-3.5 py-2 text-[13px] ${notice.kind === "error" ? "!border-strain/60 text-ink" : ""}`} data-testid="toast">
-          {notice.kind === "error" && <span className="mr-2 font-semibold text-strain">Not possible.</span>}
+        <p key={notice.id} className={`float enter mx-auto w-fit max-w-full px-4 py-2.5 ${notice.kind === "error" ? "!border-alert" : ""}`} data-testid="toast">
+          {notice.kind === "error" && <span className="mr-2 font-bold text-alert">Not possible.</span>}
           {notice.text}
         </p>
       )}

@@ -112,6 +112,12 @@ export const Icon = {
       <circle cx="10" cy="10" r="2" />
     </Svg>
   ),
+  focus: () => (
+    <Svg>
+      <rect x="3" y="4" width="14" height="12" rx="1.5" />
+      <path d="M7 4v12M13 4v12" />
+    </Svg>
+  ),
   plus: () => (
     <Svg>
       <path d="M10 4v12M4 10h12" />
@@ -147,14 +153,13 @@ export const Icon = {
   ),
 };
 
-/** The Valence mark: a nucleus with its valence shell, two electrons on the ring. */
+/** The Valence mark: a nucleus, its valence shell, and the one electron that does the work. */
 export function Mark({ size = 22 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="12" cy="12" r="8.5" fill="none" stroke="#35e0d0" strokeWidth="1.6" opacity="0.55" />
-      <circle cx="12" cy="12" r="3.1" fill="#35e0d0" />
-      <circle cx="19.4" cy="7.8" r="1.9" fill="#e8edf7" />
-      <circle cx="4.6" cy="16.2" r="1.9" fill="#ffb84d" />
+      <circle cx="12" cy="12" r="8.6" fill="none" stroke="#909090" strokeWidth="1.7" />
+      <circle cx="12" cy="12" r="3.6" fill="#f4f4f5" />
+      <circle cx="18.1" cy="5.9" r="3.1" fill="#ff2a2a" stroke="#08080a" strokeWidth="1.4" />
     </svg>
   );
 }
@@ -189,7 +194,7 @@ export function PointGroup({ value }: { value: string }) {
 
 export function Section({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
   return (
-    <section className="border-t border-line px-3 py-3 first:border-t-0">
+    <section className="border-t border-line px-4 py-4 first:border-t-0">
       <div className="mb-2 flex min-h-6 items-center justify-between gap-2">
         <h2 className="label">{title}</h2>
         {action}
@@ -222,7 +227,7 @@ export function Sheet({
   children: ReactNode;
 }) {
   return (
-    <div role="dialog" aria-label={label} aria-hidden={!open} inert={!open} data-open={open} data-from={from} className={`sheet glass ${className}`}>
+    <div role="dialog" aria-label={label} aria-hidden={!open} inert={!open} data-open={open} data-from={from} className={`sheet ${className}`}>
       {children}
     </div>
   );
@@ -230,7 +235,7 @@ export function Sheet({
 
 export function SheetHeader({ title, onClose, children }: { title: string; onClose: () => void; children?: ReactNode }) {
   return (
-    <header className="flex items-center gap-2 border-b border-line px-3 py-2">
+    <header className="flex items-center gap-2 border-b border-line py-2 pl-4 pr-2">
       <h2 className="text-[15px] font-semibold">{title}</h2>
       <div className="ml-auto flex items-center gap-1">
         {children}
@@ -240,19 +245,4 @@ export function SheetHeader({ title, onClose, children }: { title: string; onClo
       </div>
     </header>
   );
-}
-
-/** Element colour as CSS (brightened for dark elements so the swatch reads on the dock). */
-export function swatch(color: number): string {
-  let r = (color >> 16) & 255;
-  let g = (color >> 8) & 255;
-  let b = color & 255;
-  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  if (lum < 110) {
-    const k = 110 / Math.max(lum, 20);
-    r = Math.min(255, r * k);
-    g = Math.min(255, g * k);
-    b = Math.min(255, b * k);
-  }
-  return `rgb(${Math.round(r)} ${Math.round(g)} ${Math.round(b)})`;
 }

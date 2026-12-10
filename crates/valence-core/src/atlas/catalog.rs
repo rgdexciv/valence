@@ -61,6 +61,7 @@ pub static ENTRIES: &[Entry] = &[
     e("cyclopropane", "Cyclopropane", "Conformations", "C1CC1", "C3H6", "60 degree angles: pure angle strain."),
     e("cyclobutane", "Cyclobutane", "Conformations", "C1CCC1", "C4H8", ""),
     e("cyclopentane", "Cyclopentane", "Conformations", "C1CCCC1", "C5H10", "Envelope."),
+    e("thf", "Tetrahydrofuran", "Conformations", "C1CCOC1", "C4H8O", "A cyclic ether. The ring puckers to keep its CH2 groups staggered."),
     e("cyclohexane", "Cyclohexane", "Conformations", "C1CCCCC1", "C6H12", "Folds from a flat hexagon into the chair. Try a ring flip."),
     e("methylcyclohexane", "Methylcyclohexane", "Conformations", "CC1CCCCC1", "C7H14", "Ring-flip it: equatorial methyl is lower in energy."),
     e("tbu-cyclohexane", "tert-Butylcyclohexane", "Conformations", "CC(C)(C)C1CCCCC1", "C10H20", "The group that locks a chair."),

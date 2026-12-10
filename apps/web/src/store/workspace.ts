@@ -6,7 +6,7 @@ import { create } from "zustand";
 import { type Armed, type Selection, type SceneListener, type Tool, ValenceScene, type ViewMode } from "@/canvas/scene";
 import { type AtomInfo, type BondInfo, type ElementInfo, Engine, type Summary, loadKernel, message, register_element } from "@/wasm/engine";
 import { type LabPayload, broadcast, decodeLab, inRoom, labFromLocation, labLink } from "./lab";
-import { type CustomElement, type LibraryItem, addToLibrary, listLibrary, loadCustomElements, loadWorkspace, removeFromLibrary, saveCustomElements, saveWorkspace } from "./persist";
+import { type CustomElement, type LibraryItem, type Title, addToLibrary, listLibrary, loadCustomElements, loadWorkspace, removeFromLibrary, saveCustomElements, saveWorkspace } from "./persist";
 
 export type Panel = null | "atlas" | "table" | "lattice" | "lab" | "custom" | "orbital";
 
@@ -53,6 +53,10 @@ interface State {
   panel: Panel;
   dockOpen: boolean;
   inspectorOpen: boolean;
+  /** Side panels hidden: just the molecule. */
+  focus: boolean;
+  /** Name of an Atlas molecule, kept only while the molecule is still that one. */
+  title: Title | null;
   showDipole: boolean;
   latticeOn: boolean;
   lattice: LatticeState;
@@ -84,6 +88,8 @@ export const useWorkspace = create<State>(() => ({
   panel: null,
   dockOpen: false,
   inspectorOpen: false,
+  focus: false,
+  title: null,
   showDipole: false,
   latticeOn: false,
   lattice: { kind: "fcc", elA: 29, elB: 17, a: 3.61, n: 2, info: null },
@@ -140,6 +146,13 @@ export function refresh(atRest = false) {
     scene.setStereoTags([], []);
     scene.setDipole(false);
   }
+  let title = get().title;
+  if (title && summary.formula !== title.formula) title = null;
+  if (title && atRest && !summary.flat) {
+    // same formula, different handedness or double-bond geometry is another compound
+    const stereo = [...(summary.stereo ?? []), ...(summary.ez ?? [])].map((x) => x.label).join("");
+    title = title.stereo === undefined || title.stereo === stereo ? { ...title, stereo } : null;
+  }
   const lab = get().lab;
   let nextLab = lab;
   if (lab.hasReference && !summary.flat) {
@@ -151,6 +164,7 @@ export function refresh(atRest = false) {
   set({
     summary,
     smiles,
+    title,
     pointGroup,
     flat: summary.flat,
     live: { energy: summary.energy ?? 0, settled: summary.settled },
@@ -182,7 +196,7 @@ function scheduleSave() {
     if (!scene) return;
     const e = scene.engine;
     const flat = e.is_flat();
-    void saveWorkspace({ flat, data: flat ? e.smiles() : e.molfile(), savedAt: Date.now() });
+    void saveWorkspace({ flat, data: flat ? e.smiles() : e.molfile(), savedAt: Date.now(), title: get().title ?? undefined });
   }, 900);
 }
 
@@ -251,16 +265,29 @@ export async function boot(container: HTMLElement, tagLayer: HTMLElement, overla
       guard(() => {
         if (saved.flat) engine.load_smiles(saved.data, false);
         else engine.load_molfile(saved.data);
+        set({ title: saved.title ?? null });
         return true;
       }) ?? false;
   }
-  if (!restored) engine.load_smiles("C1CCCCC1", false);
+  const firstVisit = !restored;
+  if (firstVisit) {
+    engine.load_smiles("C1CCOC1", false);
+    set({ title: { name: "Tetrahydrofuran", formula: "C4H8O" } });
+  }
   mine.touch(false);
   mine.frame(false);
   refresh();
   const tool: Tool = engine.is_flat() ? "build" : "select";
   set({ ready: true, tool });
   mine.setTool(tool);
+
+  // a first visit shows the idea once: the flat drawing folds itself into the real shape
+  const opened = engine.version();
+  const intro = firstVisit
+    ? setTimeout(() => {
+        if (scene === mine && engine.version() === opened) fold();
+      }, 700)
+    : undefined;
 
   const timer = setInterval(() => {
     const settled = engine.settled();
@@ -270,6 +297,7 @@ export async function boot(container: HTMLElement, tagLayer: HTMLElement, overla
 
   return () => {
     clearInterval(timer);
+    clearTimeout(intro);
     if (saveTimer) clearTimeout(saveTimer);
     mine.dispose();
     if (scene === mine) {
@@ -326,8 +354,8 @@ export function toggleDipole() {
 
 // ---------------------------------------------------------------- loading
 
-/** Load a SMILES string and fold it into 3D. */
-export function loadSmiles(smiles: string, fold = true): boolean {
+/** Load a SMILES string and fold it into 3D. `title` names it when it comes from the Atlas. */
+export function loadSmiles(smiles: string, fold = true, title: Title | null = null): boolean {
   if (!scene) return false;
   const s = smiles.trim();
   if (!s) return false;
@@ -337,6 +365,7 @@ export function loadSmiles(smiles: string, fold = true): boolean {
     return true;
   });
   if (!ok) return false;
+  set({ title });
   clearReferenceState();
   scene.select(-1, null);
   scene.touch(false);
@@ -355,6 +384,7 @@ export function loadMolfile(text: string): boolean {
   leaveLattice();
   const model = guard(() => scene!.engine.load_molfile(text));
   if (model === undefined) return false;
+  set({ title: null });
   clearReferenceState();
   scene.select(-1, null);
   scene.touch(false);
@@ -438,7 +468,7 @@ export function showOrbital(patch: Partial<OrbitalState>) {
     return;
   }
   const o = { ...get().orbital, ...patch };
-  const done = guard(() => {
+  try {
     if (o.kind === "mo") {
       const r = JSON.parse(e.field_mo(o.offset, 52)) as { index: number; homo: number; electrons: number; energies: number[] };
       const rel = r.index - r.homo;
@@ -460,11 +490,11 @@ export function showOrbital(patch: Partial<OrbitalState>) {
       o.label = `${r.sym} ${r.label}`;
       o.detail = `Slater effective charge ${r.zeff.toFixed(2)}`;
     }
-    return true;
-  });
-  if (!done) {
-    // no pi system: fall back to atomic orbitals rather than leaving the panel empty
+  } catch (err) {
+    // opening the view on a molecule without a pi system is fine: show atomic orbitals
     if (o.kind === "mo" && patch.kind === undefined) showOrbital({ kind: "atomic" });
+    else if (o.kind === "mo") notify("This molecule has no π system. Molecular orbitals here need a double bond or an aromatic ring.");
+    else notify(message(err), "error");
     return;
   }
   scene.sync();
