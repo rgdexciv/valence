@@ -34,6 +34,21 @@ async function open(page: Page) {
 async function atRest(page: Page) {
   await page.waitForFunction(() => !window.__valence.isFlat() && window.__valence.settled(), null, { timeout: 60_000 });
   await expect(page.getByTestId("solver-state")).toHaveText("At rest");
+  // small molecules relax long before the fold's camera move ends: wait until atoms stop
+  // moving on screen too, or a click aimed at one lands where it used to be
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const v = window.__valence;
+          const a = v.project(v.atomCount() - 1);
+          await new Promise((r) => setTimeout(r, 250));
+          const b = v.project(v.atomCount() - 1);
+          return Math.hypot(a.x - b.x, a.y - b.y);
+        }),
+      { message: "camera at rest", timeout: 30_000 },
+    )
+    .toBeLessThan(0.5);
 }
 
 const atoms = (page: Page) =>

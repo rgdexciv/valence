@@ -1,13 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { inRoom, joinRoom, leaveRoom, liveAvailable } from "@/store/lab";
+import { type Role, joinRoom, leaveRoom, liveAvailable, newRoomCode, validRoomCode } from "@/store/lab";
 import {
+  answerIncoming,
   clearReference,
   defineElement,
   freezeReference,
   notify,
   openLab,
+  receiveState,
   receiveSubmission,
   setLabField,
   setLattice,
@@ -241,7 +243,7 @@ export function LabPanel() {
   const lab = useWorkspace((s) => s.lab);
   const flat = useWorkspace((s) => s.flat);
   const [room, setRoom] = useState("");
-  const [joined, setJoined] = useState(false);
+  const [joined, setJoined] = useState<Role | null>(null);
   const [busy, setBusy] = useState(false);
 
   const copyLink = async (make: () => Promise<string | null>, done: string) => {
@@ -255,19 +257,20 @@ export function LabPanel() {
     }
   };
 
-  const join = async () => {
+  const join = async (code: string, as: Role) => {
     setBusy(true);
     try {
-      await joinRoom(room.trim(), lab.from, {
-        onState: (p) => void openLab(p),
+      await joinRoom(code, lab.from, as, {
+        onState: receiveState,
         onSubmission: (p) => {
           receiveSubmission(p);
           notify(`${p.from || "A student"} submitted a result.`);
         },
         onPeers: (peers) => setLabField({ peers }),
       });
-      setJoined(true);
-      notify(`Joined room ${room.trim()}.`);
+      setRoom(code);
+      setJoined(as);
+      notify(as === "instructor" ? "Room open. Send the code to your students only." : "Joined the room.");
     } catch (e) {
       notify(message(e), "error");
     } finally {
@@ -284,10 +287,11 @@ export function LabPanel() {
             className="field !min-h-[72px] resize-none py-2 leading-snug"
             placeholder="For example: find the lowest-energy conformation of butane."
             value={lab.task}
+            maxLength={2000}
             onChange={(e) => setLabField({ task: e.target.value })}
             aria-label="Task for the students"
           />
-          <input className="field mt-2" placeholder="Your name (shown on what you send)" value={lab.from} onChange={(e) => setLabField({ from: e.target.value })} aria-label="Your name" />
+          <input className="field mt-2" placeholder="Your name (shown on what you send)" value={lab.from} maxLength={80} onChange={(e) => setLabField({ from: e.target.value })} aria-label="Your name" />
         </Section>
 
         <Section title="Instructor">
@@ -335,24 +339,47 @@ export function LabPanel() {
           {liveAvailable ? (
             <>
               <div className="flex gap-1">
-                <input className="field num" placeholder="Room code" value={room} onChange={(e) => setRoom(e.target.value)} aria-label="Room code" disabled={joined} />
+                <input className="field num" placeholder="Room code" value={room} onChange={(e) => setRoom(e.target.value)} aria-label="Room code" disabled={joined !== null} />
                 {joined ? (
                   <button
                     className="ctl ctl-quiet shrink-0"
                     onClick={() => {
                       void leaveRoom();
-                      setJoined(false);
+                      setJoined(null);
+                      setLabField({ incoming: null, peers: 0 });
                     }}
                   >
                     Leave
                   </button>
                 ) : (
-                  <button className="ctl ctl-quiet shrink-0" disabled={busy || room.trim().length < 3} onClick={() => void join()}>
+                  <button className="ctl ctl-quiet shrink-0" disabled={busy || !validRoomCode(room.trim())} onClick={() => void join(room.trim(), "student")}>
                     Join
                   </button>
                 )}
               </div>
-              {joined && inRoom() && <p className="mt-2 text-[12.5px] text-ink-2">{lab.peers} connected. Freezing broadcasts the molecule; results arrive here.</p>}
+              {!joined && (
+                <button className="ctl ctl-quiet mt-1 w-full" disabled={busy} onClick={() => void join(newRoomCode(), "instructor")}>
+                  Open a new room as instructor
+                </button>
+              )}
+              {joined && (
+                <p className="mt-2 text-[12.5px] text-ink-2">
+                  {lab.peers} connected. {joined === "instructor" ? "Freezing sends the molecule to the room; results arrive here. Anyone with the code can take part." : "Copying your result link also sends it to the instructor."}
+                </p>
+              )}
+              {lab.incoming && (
+                <div className="mt-2 rounded-ctl border border-line-strong p-2.5">
+                  <p className="text-[13px]">A molecule arrived from the room{lab.incoming.from ? `, sent by ${lab.incoming.from}` : ""}. Loading it replaces what you have open.</p>
+                  <div className="mt-2 flex gap-1">
+                    <button className="ctl ctl-solid" onClick={() => answerIncoming(true)}>
+                      Load it
+                    </button>
+                    <button className="ctl" onClick={() => answerIncoming(false)}>
+                      Keep mine
+                    </button>
+                  </div>
+                </div>
+              )}
             </>
           ) : (
             <p className="text-[12.5px] leading-snug text-ink-2">Live rooms are off: this build has no Supabase keys. Lab links work without a server.</p>

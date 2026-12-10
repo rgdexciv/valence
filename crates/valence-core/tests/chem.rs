@@ -391,6 +391,12 @@ fn molfile_round_trip_and_unfold() {
     ws.settle(8000);
     assert_eq!(ws.mol.n(), 21);
     assert!(parse_molfile("garbage").is_err());
+    // coordinates that parse as f64 but are not usable positions are refused
+    let one = |x: &str| format!("\n\n\n  1  0  0  0  0  0  0  0  0  0999 V2000\n{x:>10}{:>10}{:>10} C   0  0\nM  END\n", "0.0000", "0.0000");
+    assert!(parse_molfile(&one("1.5000")).is_ok());
+    for bad in ["NaN", "inf", "-inf", "1e300"] {
+        assert!(parse_molfile(&one(bad)).is_err(), "{bad}");
+    }
 }
 
 #[test]

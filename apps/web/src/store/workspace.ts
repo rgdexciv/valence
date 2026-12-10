@@ -60,7 +60,7 @@ interface State {
   elements: ElementInfo[];
   custom: CustomElement[];
   library: LibraryItem[];
-  lab: { task: string; hasReference: boolean; rmsd: number; dE: number; from: string; peers: number; submissions: LabPayload[] };
+  lab: { task: string; hasReference: boolean; rmsd: number; dE: number; from: string; peers: number; submissions: LabPayload[]; incoming: LabPayload | null };
 }
 
 export const useWorkspace = create<State>(() => ({
@@ -91,7 +91,7 @@ export const useWorkspace = create<State>(() => ({
   elements: [],
   custom: [],
   library: [],
-  lab: { task: "", hasReference: false, rmsd: -1, dE: 0, from: "", peers: 0, submissions: [] },
+  lab: { task: "", hasReference: false, rmsd: -1, dE: 0, from: "", peers: 0, submissions: [], incoming: null },
 }));
 
 const set = useWorkspace.setState;
@@ -630,14 +630,18 @@ function applyLab(p: LabPayload): boolean {
     e.set_reference_molfile(p.ref ?? p.mol);
     return true;
   });
-  if (!ok) return false;
+  if (!ok) {
+    // the molecule may have loaded before its reference was refused: show what is there
+    scene.touch();
+    return false;
+  }
   referenceMol = p.ref ?? p.mol;
   scene.select(-1, null);
   scene.touch(false);
   scene.frame(false);
   set({ lab: { ...get().lab, task: p.task, hasReference: true, rmsd: 0, dE: 0 }, panel: "lab" });
   refresh();
-  if (p.from) notify(`Submission from ${p.from}: overlaid on the reference.`);
+  if (p.from && p.ref) notify(`Submission from ${p.from}: overlaid on the reference.`);
   return true;
 }
 
@@ -649,6 +653,17 @@ export async function openLab(encoded: string | LabPayload): Promise<boolean> {
     notify(message(e), "error");
     return false;
   }
+}
+
+/** A molecule arrived over a live room. Hold it until the student chooses to load it. */
+export function receiveState(p: LabPayload) {
+  set({ lab: { ...get().lab, incoming: p }, panel: "lab" });
+}
+
+export function answerIncoming(load: boolean) {
+  const p = get().lab.incoming;
+  set({ lab: { ...get().lab, incoming: null } });
+  if (load && p) applyLab(p);
 }
 
 export function receiveSubmission(p: LabPayload) {

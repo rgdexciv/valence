@@ -618,6 +618,10 @@ pub fn parse_molfile(text: &str) -> Result<(Molecule, bool), String> {
         let x: f64 = field(l, 0, 10).parse().map_err(|_| format!("MOL: bad x on atom {}", k + 1))?;
         let y: f64 = field(l, 10, 20).parse().map_err(|_| format!("MOL: bad y on atom {}", k + 1))?;
         let z: f64 = field(l, 20, 30).parse().map_err(|_| format!("MOL: bad z on atom {}", k + 1))?;
+        // "NaN", "inf" and "1e300" all parse as f64 and would poison the solver
+        if ![x, y, z].iter().all(|v| v.abs() < 1e5) {
+            return Err(format!("MOL: coordinate out of range on atom {}", k + 1));
+        }
         let sym = field(l, 31, 34);
         let el = if sym == "R#" || sym == "*" || sym == "A" {
             0

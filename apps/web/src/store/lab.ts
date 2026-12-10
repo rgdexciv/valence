@@ -31,11 +31,61 @@ function fromBase64Url(s: string): Uint8Array {
   return out;
 }
 
-async function pipe(bytes: Uint8Array, stream: CompressionStream | DecompressionStream): Promise<Uint8Array> {
+// Links and room messages come from other people: nothing in them is trusted until it has
+// been through parseLab.
+const MAX_MOL = 150_000; // a full 999-atom V2000 file is under 100 kB
+const MAX_TASK = 2_000;
+const MAX_NAME = 80;
+const MAX_RAW = 2 * MAX_MOL + 50_000;
+
+/** Validate an untrusted payload. Returns a clean copy with only known fields, or null. */
+export function parseLab(x: unknown): LabPayload | null {
+  if (typeof x !== "object" || x === null) return null;
+  const o = x as Record<string, unknown>;
+  const text = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
+  if (o.v !== 1 || !text(o.mol, MAX_MOL) || o.mol.length === 0 || !text(o.task, MAX_TASK)) return null;
+  const p: LabPayload = { v: 1, task: o.task, mol: o.mol };
+  if (o.ref !== undefined) {
+    if (!text(o.ref, MAX_MOL)) return null;
+    p.ref = o.ref;
+  }
+  if (o.from !== undefined) {
+    if (!text(o.from, MAX_NAME)) return null;
+    p.from = o.from;
+  }
+  if (o.energy !== undefined) {
+    if (typeof o.energy !== "number" || !Number.isFinite(o.energy)) return null;
+    p.energy = o.energy;
+  }
+  return p;
+}
+
+/** Run bytes through a (de)compression stream, giving up once the output passes `max` bytes. */
+async function pipe(bytes: Uint8Array, stream: CompressionStream | DecompressionStream, max = Infinity): Promise<Uint8Array> {
   const writer = stream.writable.getWriter();
-  void writer.write(bytes as unknown as BufferSource);
-  void writer.close();
-  return new Uint8Array(await new Response(stream.readable).arrayBuffer());
+  // a bad stream rejects on both ends; the reader below is the one that reports it
+  writer.write(bytes as unknown as BufferSource).catch(() => {});
+  writer.close().catch(() => {});
+  const reader = stream.readable.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > max) {
+      await reader.cancel();
+      throw new Error("too large");
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.length;
+  }
+  return out;
 }
 
 export async function encodeLab(p: LabPayload): Promise<string> {
@@ -44,9 +94,14 @@ export async function encodeLab(p: LabPayload): Promise<string> {
 }
 
 export async function decodeLab(s: string): Promise<LabPayload> {
-  const raw = await pipe(fromBase64Url(s), new DecompressionStream("deflate-raw"));
-  const p = JSON.parse(new TextDecoder().decode(raw)) as LabPayload;
-  if (p.v !== 1 || typeof p.mol !== "string") throw new Error("This lab link is not valid.");
+  let p: LabPayload | null = null;
+  try {
+    const raw = await pipe(fromBase64Url(s), new DecompressionStream("deflate-raw"), MAX_RAW);
+    p = parseLab(JSON.parse(new TextDecoder().decode(raw)));
+  } catch {
+    // truncated, oversized or not ours: reported below
+  }
+  if (!p) throw new Error("This lab link is damaged or incomplete.");
   return p;
 }
 
@@ -62,34 +117,60 @@ export function labFromLocation(): string | null {
 }
 
 // ---- optional live rooms (Supabase Realtime broadcast) -------------------------------------
+//
+// There are no accounts, so the server cannot tell an instructor from a student: whoever holds
+// the room code can send to the room. The client limits what that is worth. Codes are 80 random
+// bits, each role listens only to the messages meant for it, every message is validated, and a
+// received molecule is offered to the student instead of replacing their work. Enforcing roles
+// on the server needs Supabase Auth, private channels and RLS on realtime.messages.
 
 const URL_KEY = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
 export const liveAvailable = Boolean(URL_KEY && ANON_KEY);
 
+export type Role = "instructor" | "student";
+
 let client: SupabaseClient | null = null;
 let channel: RealtimeChannel | null = null;
+let role: Role | null = null;
+
+const ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789"; // 32 symbols, no l/o/0/1
+
+/** A fresh, unguessable room code: 16 symbols of 5 bits. */
+export function newRoomCode(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => ALPHABET[b & 31]).join("");
+}
+
+export const validRoomCode = (code: string) => /^[a-km-np-z2-9]{16}$/.test(code);
 
 export interface RoomHandlers {
+  /** Student only: the instructor sent a molecule. */
   onState(p: LabPayload): void;
+  /** Instructor only: a student sent a result. */
   onSubmission(p: LabPayload): void;
   onPeers(count: number): void;
 }
 
 /** Join a lab room. Resolves once subscribed. */
-export async function joinRoom(code: string, name: string, h: RoomHandlers): Promise<void> {
+export async function joinRoom(code: string, name: string, as: Role, h: RoomHandlers): Promise<void> {
   if (!URL_KEY || !ANON_KEY) throw new Error("Live rooms need Supabase keys (see README). Links still work.");
+  if (!validRoomCode(code)) throw new Error("That is not a room code. Paste the 16 characters your instructor sent.");
   client ??= createClient(URL_KEY, ANON_KEY);
   await leaveRoom();
-  const ch = client.channel(`valence-lab:${code}`, { config: { broadcast: { self: false }, presence: { key: name || "guest" } } });
-  ch.on("broadcast", { event: "state" }, (m) => h.onState(m.payload as LabPayload));
-  ch.on("broadcast", { event: "submission" }, (m) => h.onSubmission(m.payload as LabPayload));
+  const ch = client.channel(`valence-lab:${code}`, { config: { broadcast: { self: false }, presence: { key: crypto.randomUUID() } } });
+  const receive = (event: "state" | "submission", deliver: (p: LabPayload) => void) =>
+    ch.on("broadcast", { event }, (m) => {
+      const p = parseLab(m.payload);
+      if (p) deliver(p);
+    });
+  if (as === "student") receive("state", h.onState);
+  else receive("submission", h.onSubmission);
   ch.on("presence", { event: "sync" }, () => h.onPeers(Object.keys(ch.presenceState()).length));
   await new Promise<void>((resolve, reject) => {
     ch.subscribe((status) => {
       if (status === "SUBSCRIBED") {
-        void ch.track({ name });
+        void ch.track({ name: name.slice(0, MAX_NAME) });
         resolve();
       } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
         reject(new Error("Could not join the room."));
@@ -97,15 +178,19 @@ export async function joinRoom(code: string, name: string, h: RoomHandlers): Pro
     });
   });
   channel = ch;
+  role = as;
 }
 
 export async function leaveRoom(): Promise<void> {
-  if (channel && client) await client.removeChannel(channel);
+  const ch = channel;
   channel = null;
+  role = null;
+  if (ch && client) await client.removeChannel(ch);
 }
 
+/** Instructors send `state`, students send `submission`; anything else is not sent. */
 export async function broadcast(event: "state" | "submission", p: LabPayload): Promise<boolean> {
-  if (!channel) return false;
+  if (!channel || role !== (event === "state" ? "instructor" : "student")) return false;
   const r = await channel.send({ type: "broadcast", event, payload: p });
   return r === "ok";
 }

@@ -92,3 +92,8 @@ Acceptance geometries, both driven through the real interface:
 A lab link carries the whole molecule, the task text and the frozen reference inside the URL
 fragment, so it needs no server. Live rooms use Supabase Realtime broadcast and switch on when
 `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are set in `apps/web/.env.local`.
+
+Live rooms have no accounts. The 16-character room code is the only key: anyone who holds it can
+send a molecule or a result to the room. Messages are validated, and a received molecule is only
+loaded after the student accepts it. To enforce roles on the server, add Supabase Auth, switch the
+channel to `private: true` and write RLS policies on `realtime.messages`.
