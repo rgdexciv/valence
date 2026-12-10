@@ -1,0 +1,12 @@
+{
+  "name": "valence",
+  "private": true,
+  "description": "2D-to-3D molecular and chemical engine: Rust kernel in WebAssembly, Three.js workbench",
+  "scripts": {
+    "dev": "npm --prefix apps/web run dev",
+    "build": "npm --prefix apps/web run build",
+    "build:wasm": "wsl -e bash scripts/build-wasm.sh",
+    "test:core": "wsl -e bash scripts/test-core.sh",
+    "test:e2e": "npm --prefix apps/web run test:e2e"
+  }
+}

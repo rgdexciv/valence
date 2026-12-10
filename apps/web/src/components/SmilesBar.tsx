@@ -1,0 +1,91 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { downloadMol, loadMolfile, loadSmiles, notify, useWorkspace } from "@/store/workspace";
+import { Icon } from "./ui";
+
+export function SmilesBar() {
+  const smiles = useWorkspace((s) => s.smiles);
+  const latticeOn = useWorkspace((s) => s.latticeOn);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
+  const value = draft ?? smiles;
+
+  const submit = () => {
+    if (draft === null || draft.trim() === smiles) {
+      setDraft(null);
+      return;
+    }
+    if (loadSmiles(draft)) setDraft(null);
+  };
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(smiles);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1400);
+    } catch {
+      notify("Copying is blocked in this browser. Select the text instead.", "error");
+    }
+  };
+
+  const open = async (f: File | undefined) => {
+    if (!f) return;
+    const text = await f.text();
+    // an SDF holds several records: take the first
+    loadMolfile(text.split("$$$$")[0]);
+    if (file.current) file.current.value = "";
+  };
+
+  return (
+    <footer style={{ "--d": "180ms" } as React.CSSProperties} className="glass enter absolute bottom-3 left-3 right-3 z-20 flex h-[52px] items-center gap-2 px-3">
+      <label htmlFor="smiles" className="label shrink-0">
+        SMILES
+      </label>
+      <form
+        className="min-w-0 flex-1"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        <input
+          id="smiles"
+          className="field num !min-h-9 text-[13.5px]"
+          value={latticeOn ? "" : value}
+          disabled={latticeOn}
+          placeholder={latticeOn ? "Lattice mode" : "Paste a SMILES string and press Enter, e.g. CC(=O)Oc1ccccc1C(=O)O"}
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
+          autoComplete="off"
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => draft !== null && draft.trim() === "" && setDraft(null)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              setDraft(null);
+              e.currentTarget.blur();
+            }
+          }}
+          data-testid="smiles"
+        />
+      </form>
+      {draft !== null && draft.trim() !== smiles && (
+        <button className="ctl ctl-solid" onClick={submit} data-testid="smiles-load">
+          Build in 3D
+        </button>
+      )}
+      <button className="ctl !px-2" onClick={copy} disabled={!smiles || latticeOn} aria-label={copied ? "Copied" : "Copy SMILES"} title="Copy SMILES">
+        {copied ? <Icon.check /> : <Icon.copy />}
+      </button>
+      <button className="ctl !px-2 max-sm:hidden" onClick={downloadMol} disabled={!smiles || latticeOn} aria-label="Download as a MOL file" title="Download as a MOL file">
+        <Icon.download />
+      </button>
+      <button className="ctl !px-2 max-sm:hidden" onClick={() => file.current?.click()} aria-label="Open a MOL or SDF file" title="Open a MOL or SDF file">
+        <Icon.upload />
+      </button>
+      <input ref={file} type="file" accept=".mol,.sdf,.mdl,chemical/x-mdl-molfile" className="hidden" onChange={(e) => void open(e.target.files?.[0])} />
+    </footer>
+  );
+}

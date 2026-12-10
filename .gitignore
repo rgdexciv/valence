@@ -1,0 +1,11 @@
+target/
+node_modules/
+.next/
+out/
+test-results/
+playwright-report/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+.taste-skill/

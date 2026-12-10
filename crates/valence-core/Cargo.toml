@@ -1,0 +1,17 @@
+[package]
+name = "valence-core"
+version = "0.1.0"
+edition = "2021"
+description = "Valence chemistry kernel: molecular graph, 2D-to-3D folding, force field, symmetry and orbital maths"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+nalgebra = { version = "0.33", default-features = false, features = ["std"] }
+petgraph = { version = "0.6", default-features = false }
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false

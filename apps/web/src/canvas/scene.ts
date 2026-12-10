@@ -1,0 +1,1682 @@
+// The Valence viewport. One WebGL scene, fed by typed-array views over the Rust kernel's
+// memory: atom centres, bond sticks and ambient occlusion are instanced attributes whose
+// backing store *is* the solver's buffer.
+
+import gsap from "gsap";
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { atomFrag, atomVert, glassFrag, glassVert } from "@/shaders/atoms";
+import { bondFrag, bondVert } from "@/shaders/bonds";
+import { gridFrag, gridVert, volumeFrag, volumeVert } from "@/shaders/volume";
+import { type AtomInfo, type ElementInfo, type Engine, Views, elementTable, message } from "@/wasm/engine";
+
+export type Tool = "select" | "build" | "ring" | "twist" | "arrow" | "erase";
+export type ViewMode = "sticks" | "fill" | "cloud" | "surface" | "orbital";
+export type Armed = { kind: "element"; z: number } | { kind: "fragment"; smiles: string; name: string };
+export interface Selection {
+  atom: number | null;
+  bond: [number, number] | null;
+}
+export interface SceneListener {
+  topology(): void;
+  selection(sel: Selection): void;
+  mode(flat: boolean): void;
+  settled(): void;
+  notice(text: string, kind: "info" | "error"): void;
+  twist(state: { a: number; b: number; angle: number } | null): void;
+}
+interface Tag {
+  el: HTMLSpanElement;
+  atom?: number;
+  bond?: [number, number];
+  lift: number;
+}
+export interface TagDef {
+  text: string;
+  cls: string;
+  kind?: string;
+  atom?: number;
+  bond?: [number, number];
+  lift?: number;
+}
+
+const ORGANIC = new Set(["B", "C", "N", "O", "P", "S", "F", "Cl", "Br", "I"]);
+const TILT = { polar: 0.98, azimuth: -0.5 };
+const TOP = { polar: 0.0015, azimuth: 0 };
+const AROMATIC = 4;
+
+export function fragmentFor(sym: string): string {
+  return ORGANIC.has(sym) ? `*${sym}` : `*[${sym}]`;
+}
+
+export class ValenceScene {
+  readonly engine: Engine;
+  readonly views: Views;
+  elements: ElementInfo[] = [];
+  private table = new Map<number, ElementInfo>();
+  private colors = new Map<number, THREE.Color>();
+
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera: THREE.PerspectiveCamera;
+  private controls: OrbitControls;
+  private dom: HTMLCanvasElement;
+  private raycaster = new THREE.Raycaster();
+  private ndc = new THREE.Vector2();
+  private ro: ResizeObserver;
+  private raf = 0;
+  private dirty = true;
+  private reduced = false;
+
+  private shared = {
+    uBall: { value: 1 },
+    uHReveal: { value: 1 },
+    uFlat: { value: 1 },
+    uGrow: { value: 1e6 },
+    uStick: { value: 0.1 },
+    uShell: { value: 1 },
+    uOpacity: { value: 1 },
+    uAccent: { value: new THREE.Color("#35e0d0") },
+    uInk: { value: new THREE.Color("#c9d8f5") },
+  };
+  private latticeUniforms = {
+    uBall: { value: 1 },
+    uHReveal: { value: 1 },
+    uFlat: { value: 0 },
+    uGrow: { value: 1e6 },
+    uAccent: { value: new THREE.Color("#35e0d0") },
+    uInk: { value: new THREE.Color("#c9d8f5") },
+  };
+
+  private atoms: THREE.InstancedMesh;
+  private glass: THREE.InstancedMesh;
+  private glassDepth: THREE.InstancedMesh;
+  private sticks: THREE.InstancedMesh;
+  private grid: THREE.Mesh;
+  private gridMat: THREE.ShaderMaterial;
+  private volume: THREE.Mesh;
+  private volumeMat: THREE.ShaderMaterial;
+  private volumeTex: THREE.Data3DTexture | null = null;
+  private hoop: THREE.Mesh;
+  private dipoleArrow: THREE.ArrowHelper;
+  private ghost: THREE.InstancedMesh;
+  private latticeAtoms: THREE.InstancedMesh;
+  private latticeLines: THREE.LineSegments;
+  private cellBox: THREE.LineSegments;
+  private aOffset: THREE.InstancedBufferAttribute | null = null;
+  private aAo: THREE.InstancedBufferAttribute | null = null;
+  private aState: THREE.InstancedBufferAttribute | null = null;
+  private stickBuf: THREE.InstancedInterleavedBuffer | null = null;
+
+  private flat = true;
+  private latticeOn = false;
+  private unfolding = false;
+  private tool: Tool = "build";
+  private armed: Armed = { kind: "element", z: 6 };
+  private ring = { n: 6, aromatic: false };
+  private view: ViewMode = "sticks";
+  private showH = true;
+  private fieldKind: "density" | "orbital" | null = null;
+  private fieldClock = 0;
+  private wasBusy = false;
+
+  private selAtom = -1;
+  private selBond: [number, number] | null = null;
+  private hoverAtom = -1;
+  private hoverBond = -1;
+  private down: { x: number; y: number; atom: number; bond: number; moved: boolean; id: number } | null = null;
+  private dragAtom = -1;
+  private dragging = false;
+  private dragPlane = new THREE.Plane();
+  private twisting: { a: number; b: number; x0: number; y0: number; acc: number; last: number } | null = null;
+  private arrowFrom = -1;
+
+  private tagLayer: HTMLElement;
+  private overlay: SVGSVGElement;
+  private arrowPath: SVGPathElement;
+  private rubber: SVGLineElement;
+  private defs: SVGDefsElement;
+  private tags: Tag[] = [];
+  private flatDefs: TagDef[] = [];
+  private stereoDefs: TagDef[] = [];
+  private readDef: TagDef | null = null;
+  private tagsStale = true;
+
+  private trace = new Float32Array(240);
+  private traceLen = 0;
+  private traceCanvas: HTMLCanvasElement | null = null;
+  private frameNo = 0;
+  private timeline: gsap.core.Timeline | null = null;
+
+  constructor(
+    container: HTMLElement,
+    tagLayer: HTMLElement,
+    overlay: SVGSVGElement,
+    engine: Engine,
+    memory: WebAssembly.Memory,
+    private listener: SceneListener,
+  ) {
+    this.engine = engine;
+    this.views = new Views(engine, memory);
+    this.tagLayer = tagLayer;
+    this.overlay = overlay;
+    this.reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.loadElements();
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+    this.renderer.setClearColor(0x0b0f19, 1);
+    this.dom = this.renderer.domElement;
+    this.dom.style.display = "block";
+    this.dom.style.width = "100%";
+    this.dom.style.height = "100%";
+    this.dom.style.touchAction = "none";
+    this.dom.setAttribute("aria-label", "Molecule canvas");
+    container.appendChild(this.dom);
+
+    this.camera = new THREE.PerspectiveCamera(32, 1, 0.1, 400);
+    this.camera.up.set(0, 0, 1);
+    this.camera.position.set(0, -0.03, 20);
+    this.controls = new OrbitControls(this.camera, this.dom);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.12;
+    this.controls.zoomSpeed = 0.9;
+    this.controls.minDistance = 3;
+    this.controls.maxDistance = 220;
+
+    const sphere = new THREE.IcosahedronGeometry(1, 3);
+    const atomMat = new THREE.ShaderMaterial({ vertexShader: atomVert, fragmentShader: atomFrag, uniforms: this.shared });
+    this.atoms = new THREE.InstancedMesh(sphere, atomMat, 1);
+    this.atoms.frustumCulled = false;
+    this.scene.add(this.atoms);
+
+    const glassMat = new THREE.ShaderMaterial({
+      vertexShader: glassVert,
+      fragmentShader: glassFrag,
+      uniforms: this.shared,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.glass = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 4), glassMat, 1);
+    this.glass.frustumCulled = false;
+    this.glass.visible = false;
+    this.glass.renderOrder = 2;
+    this.scene.add(this.glass);
+    // Depth-only pass drawn just before the shells: only the nearest shell surface is then
+    // shaded, so overlapping spheres do not add up to white.
+    const glassDepthMat = new THREE.ShaderMaterial({
+      vertexShader: glassVert,
+      fragmentShader: "void main() { gl_FragColor = vec4(0.0); }",
+      uniforms: this.shared,
+      transparent: true,
+      colorWrite: false,
+      depthWrite: true,
+    });
+    this.glassDepth = new THREE.InstancedMesh(this.glass.geometry, glassDepthMat, 1);
+    this.glassDepth.frustumCulled = false;
+    this.glassDepth.visible = false;
+    this.glassDepth.renderOrder = 1;
+    this.scene.add(this.glassDepth);
+
+    const cyl = new THREE.CylinderGeometry(1, 1, 1, 14, 1, true);
+    const bondMat = new THREE.ShaderMaterial({ vertexShader: bondVert, fragmentShader: bondFrag, uniforms: this.shared });
+    this.sticks = new THREE.InstancedMesh(cyl, bondMat, 1);
+    this.sticks.frustumCulled = false;
+    this.scene.add(this.sticks);
+
+    this.gridMat = new THREE.ShaderMaterial({
+      vertexShader: gridVert,
+      fragmentShader: gridFrag,
+      uniforms: {
+        uOpacity: { value: 1 },
+        uColor: { value: new THREE.Color("#6f9cff") },
+        uCell: { value: 1.5 },
+        uCentre: { value: new THREE.Vector2() },
+      },
+      transparent: true,
+      depthWrite: false,
+    });
+    this.grid = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), this.gridMat);
+    this.grid.position.z = -0.02;
+    this.grid.renderOrder = -1;
+    this.scene.add(this.grid);
+
+    this.volumeMat = new THREE.ShaderMaterial({
+      vertexShader: volumeVert,
+      fragmentShader: volumeFrag,
+      uniforms: {
+        uVol: { value: null },
+        uCam: { value: new THREE.Vector3() },
+        uMode: { value: 0 },
+        uIso: { value: 0.06 },
+        uGain: { value: 1 },
+        uDim: { value: 32 },
+        uPos: { value: new THREE.Color("#35e0d0") },
+        uNeg: { value: new THREE.Color("#ffb84d") },
+      },
+      side: THREE.BackSide,
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      premultipliedAlpha: true,
+    });
+    this.volume = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), this.volumeMat);
+    this.volume.visible = false;
+    this.volume.renderOrder = 5;
+    this.scene.add(this.volume);
+
+    this.hoop = new THREE.Mesh(
+      new THREE.TorusGeometry(0.62, 0.028, 10, 64),
+      new THREE.MeshBasicMaterial({ color: 0x35e0d0, transparent: true, opacity: 0.95, depthTest: false }),
+    );
+    this.hoop.visible = false;
+    this.hoop.renderOrder = 6;
+    this.scene.add(this.hoop);
+
+    this.dipoleArrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 1, 0xffb84d, 0.35, 0.18);
+    this.dipoleArrow.visible = false;
+    this.scene.add(this.dipoleArrow);
+
+    this.ghost = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ color: 0xe8edf7, wireframe: true, transparent: true, opacity: 0.32 }),
+      512,
+    );
+    this.ghost.count = 0;
+    this.ghost.frustumCulled = false;
+    this.scene.add(this.ghost);
+
+    const latMat = new THREE.ShaderMaterial({ vertexShader: atomVert, fragmentShader: atomFrag, uniforms: this.latticeUniforms });
+    this.latticeAtoms = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), latMat, 1);
+    this.latticeAtoms.frustumCulled = false;
+    this.latticeAtoms.visible = false;
+    this.scene.add(this.latticeAtoms);
+    this.latticeLines = new THREE.LineSegments(
+      new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({ color: 0x94acdc, transparent: true, opacity: 0.22 }),
+    );
+    this.latticeLines.visible = false;
+    this.latticeLines.frustumCulled = false;
+    this.scene.add(this.latticeLines);
+    this.cellBox = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x35e0d0 }));
+    this.cellBox.visible = false;
+    this.cellBox.frustumCulled = false;
+    this.scene.add(this.cellBox);
+
+    // overlay primitives for the curly arrow and the bond-drawing rubber band
+    const ns = "http://www.w3.org/2000/svg";
+    const defs = document.createElementNS(ns, "defs");
+    const marker = document.createElementNS(ns, "marker");
+    for (const [k, val] of Object.entries({ id: "vl-head", viewBox: "0 0 10 10", refX: "8", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" })) {
+      marker.setAttribute(k, val);
+    }
+    const head = document.createElementNS(ns, "path");
+    head.setAttribute("d", "M0 0 L10 5 L0 10 z");
+    head.setAttribute("fill", "#ffb84d");
+    marker.appendChild(head);
+    defs.appendChild(marker);
+    overlay.appendChild(defs);
+    this.defs = defs;
+    this.arrowPath = document.createElementNS(ns, "path");
+    this.arrowPath.setAttribute("fill", "none");
+    this.arrowPath.setAttribute("stroke", "#ffb84d");
+    this.arrowPath.setAttribute("stroke-width", "2.5");
+    this.arrowPath.setAttribute("stroke-linecap", "round");
+    this.arrowPath.setAttribute("marker-end", "url(#vl-head)");
+    this.arrowPath.style.display = "none";
+    overlay.appendChild(this.arrowPath);
+    this.rubber = document.createElementNS(ns, "line");
+    this.rubber.setAttribute("stroke", "#35e0d0");
+    this.rubber.setAttribute("stroke-width", "2");
+    this.rubber.setAttribute("stroke-dasharray", "5 5");
+    this.rubber.style.display = "none";
+    overlay.appendChild(this.rubber);
+
+    this.ro = new ResizeObserver(() => this.resize());
+    this.ro.observe(container);
+    this.resize();
+
+    this.dom.addEventListener("pointerdown", this.onDown);
+    this.dom.addEventListener("pointermove", this.onMove);
+    this.dom.addEventListener("pointerup", this.onUp);
+    this.dom.addEventListener("pointercancel", this.onUp);
+    this.dom.addEventListener("pointerleave", this.onLeave);
+    this.controls.addEventListener("change", () => (this.dirty = true));
+
+    this.views.refresh();
+    this.rebind();
+    this.applyMode(true, true);
+    this.installTestHook();
+    this.raf = requestAnimationFrame(this.tick);
+  }
+
+  dispose() {
+    cancelAnimationFrame(this.raf);
+    this.timeline?.kill();
+    this.ro.disconnect();
+    this.dom.removeEventListener("pointerdown", this.onDown);
+    this.dom.removeEventListener("pointermove", this.onMove);
+    this.dom.removeEventListener("pointerup", this.onUp);
+    this.dom.removeEventListener("pointercancel", this.onUp);
+    this.dom.removeEventListener("pointerleave", this.onLeave);
+    this.controls.dispose();
+    this.volumeTex?.dispose();
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose?.();
+      const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+      else mat?.dispose?.();
+    });
+    this.renderer.dispose();
+    this.dom.remove();
+    this.tags.forEach((t) => t.el.remove());
+    this.arrowPath.remove();
+    this.rubber.remove();
+    this.defs.remove();
+    delete (window as unknown as Record<string, unknown>).__valence;
+  }
+
+  // ------------------------------------------------------------------ element data
+
+  loadElements() {
+    this.elements = elementTable();
+    this.table.clear();
+    this.colors.clear();
+    for (const e of this.elements) {
+      this.table.set(e.z, e);
+      this.colors.set(e.z, new THREE.Color(e.color));
+    }
+  }
+
+  info(z: number): ElementInfo {
+    return this.table.get(z) ?? this.table.get(0)!;
+  }
+
+  private ballRadius(z: number): number {
+    const r = this.info(z).rvdw * 0.235;
+    return Math.min(Math.max(r, 0.25), 0.58);
+  }
+
+  // ------------------------------------------------------------------ buffers
+
+  /** Bind fresh zero-copy views as GPU attributes (after a topology change or memory growth). */
+  private rebind() {
+    const v = this.views;
+    const n = v.atoms;
+    const color = new Float32Array(n * 3);
+    const radius = new Float32Array(n);
+    const shell = new Float32Array(n);
+    const state = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const z = v.elements[i];
+      const c = this.colors.get(z) ?? this.colors.get(0)!;
+      color[i * 3] = c.r;
+      color[i * 3 + 1] = c.g;
+      color[i * 3 + 2] = c.b;
+      radius[i] = this.ballRadius(z);
+      shell[i] = this.info(z).rvdw;
+      state[i] = z === 1 ? 1 : 0;
+    }
+    this.aOffset = new THREE.InstancedBufferAttribute(v.positions, 3);
+    this.aOffset.setUsage(THREE.DynamicDrawUsage);
+    this.aAo = new THREE.InstancedBufferAttribute(v.occlusion, 1);
+    this.aAo.setUsage(THREE.DynamicDrawUsage);
+    this.aState = new THREE.InstancedBufferAttribute(state, 1);
+    this.aState.setUsage(THREE.DynamicDrawUsage);
+    const aColor = new THREE.InstancedBufferAttribute(color, 3);
+
+    for (const mesh of [this.atoms, this.glass]) {
+      const g = mesh.geometry;
+      g.dispose();
+      g.setAttribute("aOffset", this.aOffset);
+      g.setAttribute("aColor", aColor);
+      g.setAttribute("aState", this.aState);
+      mesh.count = n;
+    }
+    this.atoms.geometry.setAttribute("aRadius", new THREE.InstancedBufferAttribute(radius, 1));
+    this.atoms.geometry.setAttribute("aAo", this.aAo);
+    this.glass.geometry.setAttribute("aShell", new THREE.InstancedBufferAttribute(shell, 1));
+    this.atoms.visible = n > 0 && !this.latticeOn;
+    this.glassDepth.count = n;
+    this.setGlass(n > 0 && this.view === "fill" && !this.flat && !this.latticeOn);
+
+    const s = v.sticks;
+    const ca = new Float32Array(s * 3);
+    const cb = new Float32Array(s * 3);
+    const width = new Float32Array(s);
+    const hide = new Float32Array(s);
+    for (let k = 0; k < s; k++) {
+      const a = v.stickMeta[k * 4];
+      const b = v.stickMeta[k * 4 + 1];
+      const flags = v.stickMeta[k * 4 + 3];
+      const order = flags >> 8;
+      const za = v.elements[a];
+      const zb = v.elements[b];
+      const A = this.colors.get(za) ?? this.colors.get(0)!;
+      const B = this.colors.get(zb) ?? this.colors.get(0)!;
+      ca.set([A.r, A.g, A.b], k * 3);
+      cb.set([B.r, B.g, B.b], k * 3);
+      width[k] = flags & 1 ? 0.5 : order === 1 ? 1 : 0.62;
+      hide[k] = za === 1 || zb === 1 ? 1 : 0;
+    }
+    const gs = this.sticks.geometry;
+    gs.dispose();
+    this.stickBuf = new THREE.InstancedInterleavedBuffer(v.stickPos, 6);
+    this.stickBuf.setUsage(THREE.DynamicDrawUsage);
+    gs.setAttribute("aStart", new THREE.InterleavedBufferAttribute(this.stickBuf, 3, 0));
+    gs.setAttribute("aEnd", new THREE.InterleavedBufferAttribute(this.stickBuf, 3, 3));
+    gs.setAttribute("aColorA", new THREE.InstancedBufferAttribute(ca, 3));
+    gs.setAttribute("aColorB", new THREE.InstancedBufferAttribute(cb, 3));
+    gs.setAttribute("aWidth", new THREE.InstancedBufferAttribute(width, 1));
+    gs.setAttribute("aHide", new THREE.InstancedBufferAttribute(hide, 1));
+    this.sticks.count = s;
+    this.sticks.visible = s > 0 && !this.latticeOn;
+
+    if (this.selAtom >= n) this.selAtom = -1;
+    this.hoverAtom = -1;
+    this.hoverBond = -1;
+    this.paintState();
+    this.buildFlatTags();
+    this.tagsStale = true;
+    this.dirty = true;
+  }
+
+  /** Re-wrap the WASM views if an engine call moved or resized them. */
+  sync() {
+    if (this.views.refresh()) this.rebind();
+  }
+
+  /** Call after any engine call that edits the molecule. */
+  touch(notify = true) {
+    const wasFlat = this.flat;
+    this.flat = this.engine.is_flat();
+    if (this.views.refresh()) this.rebind();
+    if (wasFlat !== this.flat) {
+      this.applyMode(this.flat, true);
+      this.listener.mode(this.flat);
+    }
+    if (this.fieldKind === "density") this.fieldClock = 0;
+    this.dirty = true;
+    if (notify) this.listener.topology();
+  }
+
+  private paintState() {
+    if (!this.aState) return;
+    const st = this.aState.array as Float32Array;
+    const v = this.views;
+    for (let i = 0; i < v.atoms; i++) {
+      let s = v.elements[i] === 1 ? 1 : 0;
+      if (i === this.selAtom || (this.selBond && (this.selBond[0] === i || this.selBond[1] === i))) s += 2;
+      if (i === this.hoverAtom || i === this.arrowFrom) s += 4;
+      st[i] = s;
+    }
+    if (this.hoverBond >= 0 && this.hoverBond * 3 + 1 < v.bonds.length) {
+      st[v.bonds[this.hoverBond * 3]] += st[v.bonds[this.hoverBond * 3]] % 8 >= 4 ? 0 : 4;
+      st[v.bonds[this.hoverBond * 3 + 1]] += st[v.bonds[this.hoverBond * 3 + 1]] % 8 >= 4 ? 0 : 4;
+    }
+    this.aState.needsUpdate = true;
+    this.dirty = true;
+  }
+
+  // ------------------------------------------------------------------ frame loop
+
+  private stepsPerFrame(): number {
+    const n = this.views.atoms;
+    if (n <= 40) return 10;
+    if (n <= 120) return 6;
+    if (n <= 300) return 3;
+    return 1;
+  }
+
+  private tick = () => {
+    this.raf = requestAnimationFrame(this.tick);
+    this.frameNo++;
+    const e = this.engine;
+    let moved = false;
+    if (!this.flat && !this.latticeOn && !this.unfolding && this.views.atoms > 0) {
+      const busy = !e.settled() || this.dragging || this.twisting !== null;
+      if (busy) {
+        e.step(this.stepsPerFrame());
+        moved = true;
+        this.wasBusy = true;
+        this.pushTrace(e.energy());
+        if (this.twisting) this.updateTwistRead();
+      } else if (this.wasBusy) {
+        this.wasBusy = false;
+        this.fieldClock = 0;
+        this.listener.settled();
+        moved = true;
+      }
+    }
+    if (this.views.refresh()) this.rebind();
+    if (moved) {
+      if (this.aOffset) this.aOffset.needsUpdate = true;
+      if (this.aAo) this.aAo.needsUpdate = true;
+      if (this.stickBuf) this.stickBuf.needsUpdate = true;
+      this.dirty = true;
+    }
+    if (this.fieldKind === "density" && !this.flat && this.views.atoms > 0) {
+      // refresh the cloud while atoms move (coarse), then once more at rest (fine)
+      if (moved && this.frameNo % 4 === 0) this.updateDensity(30);
+      else if (!moved && this.fieldClock === 0) {
+        this.updateDensity(44);
+        this.fieldClock = 1;
+      }
+    }
+    this.controls.update();
+    if (this.dirty) {
+      this.dirty = false;
+      if (this.volume.visible) {
+        const c = this.volumeMat.uniforms.uCam.value as THREE.Vector3;
+        c.copy(this.camera.position).sub(this.volume.position).divide(this.volume.scale);
+      }
+      this.renderer.render(this.scene, this.camera);
+      this.placeTags();
+    }
+  };
+
+  private resize() {
+    const p = this.dom.parentElement;
+    if (!p) return;
+    const w = Math.max(p.clientWidth, 2);
+    const h = Math.max(p.clientHeight, 2);
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.overlay.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    this.dirty = true;
+  }
+
+  // ------------------------------------------------------------------ camera
+
+  private setOrbit(polar: number, azimuth: number, radius: number) {
+    const t = this.controls.target;
+    const sp = Math.sin(polar);
+    this.camera.position.set(t.x + radius * sp * Math.sin(azimuth), t.y - radius * sp * Math.cos(azimuth), t.z + radius * Math.cos(polar));
+    this.camera.lookAt(t);
+  }
+
+  private orbitNow() {
+    const d = this.camera.position.clone().sub(this.controls.target);
+    const radius = d.length();
+    return { polar: Math.acos(THREE.MathUtils.clamp(d.z / radius, -1, 1)), azimuth: Math.atan2(d.x, -d.y), radius };
+  }
+
+  private bounds(): { centre: THREE.Vector3; radius: number } {
+    const centre = new THREE.Vector3();
+    let radius = 2.5;
+    const src = this.latticeOn ? this.views.lattice().positions : this.views.positions;
+    const n = src.length / 3;
+    if (n > 0) {
+      for (let i = 0; i < n; i++) centre.add(new THREE.Vector3(src[i * 3], src[i * 3 + 1], src[i * 3 + 2]));
+      centre.divideScalar(n);
+      for (let i = 0; i < n; i++) {
+        const dx = src[i * 3] - centre.x;
+        const dy = src[i * 3 + 1] - centre.y;
+        const dz = src[i * 3 + 2] - centre.z;
+        radius = Math.max(radius, Math.sqrt(dx * dx + dy * dy + dz * dz) + 1.6);
+      }
+    }
+    return { centre, radius };
+  }
+
+  private fitDistance(radius: number): number {
+    const half = THREE.MathUtils.degToRad(this.camera.fov / 2);
+    const fit = radius / Math.sin(half);
+    return Math.min(Math.max(fit * (this.camera.aspect < 1 ? 1.05 / this.camera.aspect : 1.25), 9), 200);
+  }
+
+  /** Centre the camera on the molecule. */
+  frame(animate = true) {
+    const { centre, radius } = this.bounds();
+    const o = this.orbitNow();
+    const dist = this.fitDistance(radius);
+    const t = this.controls.target;
+    if (!animate || this.reduced) {
+      t.copy(centre);
+      this.setOrbit(o.polar, o.azimuth, dist);
+      this.controls.update();
+      this.dirty = true;
+      return;
+    }
+    const proxy = { x: t.x, y: t.y, z: t.z, r: o.radius };
+    gsap.to(proxy, {
+      x: centre.x,
+      y: centre.y,
+      z: centre.z,
+      r: dist,
+      duration: 0.5,
+      ease: "power2.out",
+      onUpdate: () => {
+        t.set(proxy.x, proxy.y, proxy.z);
+        const now = this.orbitNow();
+        this.setOrbit(now.polar, now.azimuth, proxy.r);
+        this.dirty = true;
+      },
+    });
+  }
+
+  private applyMode(flat: boolean, instant: boolean) {
+    this.flat = flat;
+    this.controls.enableRotate = !flat;
+    this.controls.mouseButtons = flat
+      ? { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }
+      : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+    this.controls.touches = flat
+      ? { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN }
+      : { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+    if (instant) {
+      this.timeline?.kill();
+      this.shared.uFlat.value = flat ? 1 : 0;
+      this.shared.uHReveal.value = 1;
+      this.gridMat.uniforms.uOpacity.value = flat ? 1 : 0.16;
+      const { centre, radius } = this.bounds();
+      this.controls.target.copy(centre);
+      const a = flat ? TOP : TILT;
+      this.setOrbit(a.polar, a.azimuth, this.fitDistance(radius));
+      this.controls.update();
+    }
+    this.setGlass(this.view === "fill" && !flat && !this.latticeOn && this.views.atoms > 0);
+    if (flat) this.volume.visible = false;
+    this.tagsStale = true;
+    this.dirty = true;
+  }
+
+  /**
+   * The signature move: the kernel lifts the sketch off the grid and the live solver relaxes
+   * it while the camera tilts from top-down to three-quarter view.
+   */
+  fold() {
+    if (!this.engine.is_flat() || this.engine.atom_count() === 0) return;
+    this.select(-1, null);
+    const from = this.orbitNow();
+    this.engine.fold();
+    this.touch(false);
+    this.applyMode(false, false);
+    this.listener.mode(false);
+    this.listener.topology();
+    this.traceLen = 0;
+    const { centre, radius } = this.bounds();
+    const dist = this.fitDistance(radius + 1);
+    if (this.reduced) {
+      this.engine.settle(40000);
+      this.applyMode(false, true);
+      return;
+    }
+    this.shared.uHReveal.value = 0;
+    const cam = { polar: from.polar, azimuth: from.azimuth, radius: from.radius };
+    const t = this.controls.target;
+    this.timeline?.kill();
+    this.timeline = gsap
+      .timeline({ onUpdate: () => (this.dirty = true) })
+      .to(cam, {
+        polar: TILT.polar,
+        azimuth: TILT.azimuth,
+        radius: dist,
+        duration: 1.35,
+        ease: "power3.inOut",
+        onUpdate: () => this.setOrbit(cam.polar, cam.azimuth, cam.radius),
+      })
+      .to(t, { x: centre.x, y: centre.y, z: centre.z, duration: 1.35, ease: "power3.inOut" }, 0)
+      .to(this.shared.uFlat, { value: 0, duration: 0.7, ease: "power2.out" }, 0)
+      .to(this.shared.uHReveal, { value: 1, duration: 0.8, ease: "power2.out" }, 0.12)
+      .to(this.gridMat.uniforms.uOpacity, { value: 0.16, duration: 1.1, ease: "power2.inOut" }, 0.1);
+  }
+
+  /** Flatten the model back onto the drafting grid. */
+  unfold() {
+    if (this.engine.is_flat() || this.unfolding) return;
+    if (!this.engine.unfold_begin()) return;
+    this.select(-1, null);
+    this.hideField();
+    const finish = () => {
+      this.engine.unfold_end();
+      this.unfolding = false;
+      this.touch(false);
+      this.applyMode(true, this.reduced);
+      this.listener.mode(true);
+      this.listener.topology();
+    };
+    if (this.reduced) {
+      finish();
+      return;
+    }
+    this.unfolding = true;
+    const from = this.orbitNow();
+    const cam = { polar: from.polar, azimuth: from.azimuth, radius: from.radius, t: 0 };
+    this.timeline?.kill();
+    this.timeline = gsap
+      .timeline({ onUpdate: () => (this.dirty = true), onComplete: finish })
+      .to(cam, {
+        t: 1,
+        duration: 0.9,
+        ease: "power2.inOut",
+        onUpdate: () => {
+          this.engine.unfold_morph(cam.t);
+          if (this.aOffset) this.aOffset.needsUpdate = true;
+          if (this.stickBuf) this.stickBuf.needsUpdate = true;
+        },
+      })
+      .to(
+        cam,
+        {
+          polar: TOP.polar,
+          azimuth: TOP.azimuth,
+          duration: 1.0,
+          ease: "power3.inOut",
+          onUpdate: () => this.setOrbit(cam.polar, cam.azimuth, cam.radius),
+        },
+        0,
+      )
+      .to(this.shared.uHReveal, { value: 0, duration: 0.5, ease: "power2.in" }, 0)
+      .to(this.shared.uFlat, { value: 1, duration: 0.6, ease: "power2.inOut" }, 0.35)
+      .to(this.gridMat.uniforms.uOpacity, { value: 1, duration: 0.8, ease: "power2.out" }, 0.2);
+  }
+
+  // ------------------------------------------------------------------ view state
+
+  setTool(t: Tool) {
+    this.tool = t;
+    this.cancelGesture();
+    this.hoop.visible = false;
+    this.dirty = true;
+  }
+  setArmed(a: Armed) {
+    this.armed = a;
+  }
+  setRing(n: number, aromatic: boolean) {
+    this.ring = { n, aromatic };
+  }
+
+  setView(v: ViewMode) {
+    this.view = v;
+    this.setGlass(v === "fill" && !this.flat && !this.latticeOn && this.views.atoms > 0);
+    if (v === "cloud" || v === "surface") {
+      this.fieldKind = "density";
+      this.volumeMat.uniforms.uMode.value = v === "cloud" ? 0 : 1;
+      this.volumeMat.uniforms.uIso.value = 0.06;
+      this.volumeMat.uniforms.uGain.value = v === "cloud" ? 0.36 : 1;
+      this.fieldClock = 0;
+      if (!this.flat) this.updateDensity(44);
+    } else if (v !== "orbital") {
+      this.hideField();
+    }
+    this.dirty = true;
+  }
+
+  private setGlass(on: boolean) {
+    this.glass.visible = on;
+    this.glassDepth.visible = on;
+  }
+
+  private updateDensity(dim: number) {
+    if (this.views.atoms === 0) {
+      this.volume.visible = false;
+      return;
+    }
+    this.engine.field_density(dim);
+    this.uploadField();
+  }
+
+  /** Show the orbital field the engine has just computed. */
+  showOrbital() {
+    this.fieldKind = "orbital";
+    this.volumeMat.uniforms.uMode.value = 2;
+    this.volumeMat.uniforms.uIso.value = 0.14;
+    this.volumeMat.uniforms.uGain.value = 0.7;
+    this.uploadField();
+  }
+
+  hideField() {
+    this.fieldKind = null;
+    this.volume.visible = false;
+    this.dirty = true;
+  }
+
+  private uploadField() {
+    const g = this.views.grid();
+    if (g.dim < 2) return;
+    if (!this.volumeTex || this.volumeTex.image.width !== g.dim) {
+      this.volumeTex?.dispose();
+      const tex = new THREE.Data3DTexture(g.data, g.dim, g.dim, g.dim);
+      tex.format = THREE.RGBAFormat;
+      tex.type = THREE.FloatType;
+      const linear = this.renderer.extensions.has("OES_texture_float_linear");
+      tex.minFilter = linear ? THREE.LinearFilter : THREE.NearestFilter;
+      tex.magFilter = linear ? THREE.LinearFilter : THREE.NearestFilter;
+      tex.unpackAlignment = 1;
+      this.volumeTex = tex;
+      this.volumeMat.uniforms.uVol.value = tex;
+    } else {
+      this.volumeTex.image.data = g.data;
+    }
+    this.volumeTex.needsUpdate = true;
+    this.volumeMat.uniforms.uDim.value = g.dim;
+    const size = g.box[3];
+    this.volume.scale.setScalar(size);
+    this.volume.position.set(g.box[0] + size / 2, g.box[1] + size / 2, g.box[2] + size / 2);
+    this.volume.visible = !this.flat && !this.latticeOn;
+    this.dirty = true;
+  }
+
+  setDipole(on: boolean) {
+    const d = this.views.dipole;
+    const mag = d.length >= 4 ? d[3] : 0;
+    if (!on || this.flat || mag < 0.05) {
+      this.dipoleArrow.visible = false;
+    } else {
+      const { centre } = this.bounds();
+      // chemists draw the arrow toward the negative end
+      const dir = new THREE.Vector3(-d[0], -d[1], -d[2]).normalize();
+      const len = Math.min(0.9 + mag * 0.7, 5);
+      this.dipoleArrow.position.copy(centre).addScaledVector(dir, -len / 2);
+      this.dipoleArrow.setDirection(dir);
+      this.dipoleArrow.setLength(len, 0.42, 0.2);
+      this.dipoleArrow.visible = true;
+    }
+    this.dirty = true;
+  }
+
+  updateGhost() {
+    const g = this.views.ghost();
+    const n = Math.min(g.length / 3, 512);
+    const m = new THREE.Matrix4();
+    for (let i = 0; i < n; i++) {
+      const z = this.views.elements[i] ?? 6;
+      const r = this.ballRadius(z) * 1.08;
+      m.makeScale(r, r, r).setPosition(g[i * 3], g[i * 3 + 1], g[i * 3 + 2]);
+      this.ghost.setMatrixAt(i, m);
+    }
+    this.ghost.count = n;
+    this.ghost.instanceMatrix.needsUpdate = true;
+    this.dirty = true;
+  }
+
+  // ------------------------------------------------------------------ lattice
+
+  showLattice(on: boolean) {
+    this.latticeOn = on;
+    this.latticeAtoms.visible = on;
+    this.latticeLines.visible = on;
+    this.cellBox.visible = on;
+    this.atoms.visible = !on && this.views.atoms > 0;
+    this.sticks.visible = !on && this.views.sticks > 0;
+    this.setGlass(!on && this.view === "fill" && !this.flat && this.views.atoms > 0);
+    this.volume.visible = !on && this.fieldKind !== null && !this.flat;
+    this.controls.enableRotate = on || !this.flat;
+    if (on) {
+      this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+      this.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+      this.gridMat.uniforms.uOpacity.value = 0;
+    } else {
+      this.applyMode(this.flat, true);
+    }
+    this.tagsStale = true;
+    this.dirty = true;
+  }
+
+  /** Rebind the lattice instancing to the engine's lattice buffers and grow it outward. */
+  latticeChanged(a: number, grow: boolean) {
+    const l = this.views.lattice();
+    const n = l.elements.length;
+    const color = new Float32Array(n * 3);
+    const radius = new Float32Array(n);
+    let rmax = 1;
+    for (let i = 0; i < n; i++) {
+      const c = this.colors.get(l.elements[i]) ?? this.colors.get(0)!;
+      // brighten so dark-grey carbon reads against the ground
+      color[i * 3] = Math.min(c.r * 1.35 + 0.03, 1);
+      color[i * 3 + 1] = Math.min(c.g * 1.35 + 0.03, 1);
+      color[i * 3 + 2] = Math.min(c.b * 1.35 + 0.03, 1);
+      radius[i] = Math.min(this.info(l.elements[i]).rcov * 0.5, a * 0.19);
+      rmax = Math.max(rmax, Math.hypot(l.positions[i * 3], l.positions[i * 3 + 1], l.positions[i * 3 + 2]));
+    }
+    const g = this.latticeAtoms.geometry;
+    g.dispose();
+    g.setAttribute("aOffset", new THREE.InstancedBufferAttribute(l.positions, 3));
+    g.setAttribute("aColor", new THREE.InstancedBufferAttribute(color, 3));
+    g.setAttribute("aRadius", new THREE.InstancedBufferAttribute(radius, 1));
+    g.setAttribute("aAo", new THREE.InstancedBufferAttribute(new Float32Array(n).fill(1), 1));
+    g.setAttribute("aState", new THREE.InstancedBufferAttribute(new Float32Array(n), 1));
+    this.latticeAtoms.count = n;
+    const seg = new Float32Array(l.bonds.length * 3);
+    for (let k = 0; k < l.bonds.length; k++) {
+      const i = l.bonds[k];
+      seg[k * 3] = l.positions[i * 3];
+      seg[k * 3 + 1] = l.positions[i * 3 + 1];
+      seg[k * 3 + 2] = l.positions[i * 3 + 2];
+    }
+    this.latticeLines.geometry.dispose();
+    this.latticeLines.geometry = new THREE.BufferGeometry();
+    this.latticeLines.geometry.setAttribute("position", new THREE.BufferAttribute(seg, 3));
+    // outline the first unit cell
+    let lo = [Infinity, Infinity, Infinity];
+    for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) lo[c] = Math.min(lo[c], l.positions[i * 3 + c]);
+    if (n === 0) lo = [0, 0, 0];
+    const box = new THREE.BoxGeometry(a, a, a);
+    box.translate(lo[0] + a / 2, lo[1] + a / 2, lo[2] + a / 2);
+    this.cellBox.geometry.dispose();
+    this.cellBox.geometry = new THREE.EdgesGeometry(box);
+    box.dispose();
+    gsap.killTweensOf(this.latticeUniforms.uGrow);
+    if (grow && !this.reduced) {
+      this.latticeUniforms.uGrow.value = a * 0.6;
+      gsap.to(this.latticeUniforms.uGrow, {
+        value: rmax + 2,
+        duration: 0.9,
+        ease: "power2.out",
+        onUpdate: () => (this.dirty = true),
+      });
+    } else {
+      this.latticeUniforms.uGrow.value = 1e6;
+    }
+    this.frame(true);
+    this.dirty = true;
+  }
+
+  // ------------------------------------------------------------------ picking
+
+  private ray(cx: number, cy: number): THREE.Ray {
+    const r = this.dom.getBoundingClientRect();
+    this.ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.ndc, this.camera);
+    return this.raycaster.ray;
+  }
+
+  private pos(i: number, out = new THREE.Vector3()): THREE.Vector3 {
+    const p = this.views.positions;
+    return out.set(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]);
+  }
+
+  private onGrid(ray: THREE.Ray): THREE.Vector3 | null {
+    return ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), new THREE.Vector3());
+  }
+
+  private pickAtom(ray: THREE.Ray): number {
+    const v = this.views;
+    let best = -1;
+    let bestT = Infinity;
+    const c = new THREE.Vector3();
+    const oc = new THREE.Vector3();
+    for (let i = 0; i < v.atoms; i++) {
+      this.pos(i, c);
+      const R = this.flat ? 0.45 : Math.max(this.ballRadius(v.elements[i]) * 1.2, 0.3);
+      oc.subVectors(c, ray.origin);
+      const tca = oc.dot(ray.direction);
+      if (tca < 0) continue;
+      const d2 = oc.lengthSq() - tca * tca;
+      if (d2 > R * R) continue;
+      const t = tca - Math.sqrt(R * R - d2);
+      if (t < bestT) {
+        bestT = t;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  private pickBond(ray: THREE.Ray): number {
+    const v = this.views;
+    const nb = v.bonds.length / 3;
+    let best = -1;
+    let bestT = Infinity;
+    const p0 = new THREE.Vector3();
+    const p1 = new THREE.Vector3();
+    const u = new THREE.Vector3();
+    const w0 = new THREE.Vector3();
+    const thr = this.flat ? 0.3 : 0.17;
+    for (let k = 0; k < nb; k++) {
+      this.pos(v.bonds[k * 3], p0);
+      this.pos(v.bonds[k * 3 + 1], p1);
+      u.subVectors(p1, p0);
+      w0.subVectors(p0, ray.origin);
+      const a = u.dot(u);
+      const b = u.dot(ray.direction);
+      const d = u.dot(w0);
+      const e = ray.direction.dot(w0);
+      const den = a - b * b;
+      if (den < 1e-9) continue;
+      const s = (b * e - d) / den;
+      if (s < 0.18 || s > 0.82) continue;
+      const t = (a * e - b * d) / den;
+      if (t < 0) continue;
+      const dist = p0.clone().addScaledVector(u, s).distanceTo(ray.origin.clone().addScaledVector(ray.direction, t));
+      if (dist < thr && t < bestT) {
+        bestT = t;
+        best = k;
+      }
+    }
+    return best;
+  }
+
+  private screen(p: THREE.Vector3): { x: number; y: number; visible: boolean } {
+    const q = p.clone().project(this.camera);
+    const w = this.dom.clientWidth;
+    const h = this.dom.clientHeight;
+    return { x: (q.x * 0.5 + 0.5) * w, y: (-q.y * 0.5 + 0.5) * h, visible: q.z < 1 && q.z > -1 };
+  }
+
+  // ------------------------------------------------------------------ selection
+
+  select(atom: number, bond: [number, number] | null) {
+    this.selAtom = atom;
+    this.selBond = bond;
+    this.paintState();
+    this.listener.selection({ atom: atom >= 0 ? atom : null, bond });
+  }
+
+  private guard(fn: () => void): boolean {
+    try {
+      fn();
+      return true;
+    } catch (e) {
+      this.listener.notice(message(e), "error");
+      return false;
+    }
+  }
+
+  private armedFragment(): string {
+    return this.armed.kind === "fragment" ? this.armed.smiles : fragmentFor(this.info(this.armed.z).sym);
+  }
+
+  // ------------------------------------------------------------------ pointer tools
+
+  private cancelGesture() {
+    if (this.dragging && this.dragAtom >= 0) this.engine.drag_end(this.dragAtom);
+    if (this.twisting) {
+      this.engine.twist_end();
+      this.listener.twist(null);
+    }
+    this.dragging = false;
+    this.dragAtom = -1;
+    this.twisting = null;
+    this.arrowFrom = -1;
+    this.down = null;
+    this.readDef = null;
+    this.tagsStale = true;
+    this.arrowPath.style.display = "none";
+    this.rubber.style.display = "none";
+    this.controls.enabled = true;
+  }
+
+  private onDown = (ev: PointerEvent) => {
+    if (ev.button !== 0 || this.latticeOn || this.unfolding) return;
+    if (this.views.refresh()) this.rebind();
+    const ray = this.ray(ev.clientX, ev.clientY);
+    const atom = this.pickAtom(ray);
+    const bond = atom < 0 ? this.pickBond(ray) : -1;
+    this.down = { x: ev.clientX, y: ev.clientY, atom, bond, moved: false, id: ev.pointerId };
+    const grab = () => {
+      this.controls.enabled = false;
+      this.dom.setPointerCapture(ev.pointerId);
+    };
+    if (this.flat) {
+      // on the grid, a press on an atom or bond belongs to the tool; empty space pans
+      if (atom >= 0 || bond >= 0 || this.tool === "build" || this.tool === "ring") grab();
+      return;
+    }
+    if (this.tool === "select" && atom >= 0) {
+      grab();
+      this.dragAtom = atom;
+      const n = this.camera.getWorldDirection(new THREE.Vector3());
+      this.dragPlane.setFromNormalAndCoplanarPoint(n, this.pos(atom));
+    } else if (this.tool === "twist" && bond >= 0) {
+      const a = this.views.bonds[bond * 3];
+      const b = this.views.bonds[bond * 3 + 1];
+      if (
+        this.guard(() => {
+          const start = this.engine.twist_begin(a, b);
+          this.twisting = { a, b, x0: ev.clientX, y0: ev.clientY, acc: 0, last: 0 };
+          this.listener.twist({ a, b, angle: start });
+        })
+      ) {
+        grab();
+        this.selBond = [a, b];
+        this.selAtom = -1;
+        this.paintState();
+        this.listener.selection({ atom: null, bond: [a, b] });
+      }
+    } else if (this.tool === "arrow" && atom >= 0) {
+      grab();
+      this.arrowFrom = atom;
+      this.paintState();
+    } else if ((this.tool === "build" || this.tool === "erase") && (atom >= 0 || bond >= 0)) {
+      grab();
+    }
+  };
+
+  private onMove = (ev: PointerEvent) => {
+    if (this.latticeOn || this.unfolding) return;
+    const d = this.down;
+    if (!d) {
+      this.hover(ev.clientX, ev.clientY);
+      return;
+    }
+    if (!d.moved && Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 5) d.moved = true;
+    if (!d.moved) return;
+    const ray = this.ray(ev.clientX, ev.clientY);
+    if (this.flat) {
+      if (d.atom < 0) return;
+      const p = this.onGrid(ray);
+      if (!p) return;
+      if (this.tool === "select") {
+        this.engine.drag_to(d.atom, p.x, p.y, 0);
+        if (this.aOffset) this.aOffset.needsUpdate = true;
+        if (this.stickBuf) this.stickBuf.needsUpdate = true;
+        this.dirty = true;
+      } else if (this.tool === "build") {
+        const from = this.screen(this.pos(d.atom));
+        const target = this.pickAtom(ray);
+        const snap = target >= 0 && target !== d.atom ? this.pos(target) : this.snapFrom(d.atom, p);
+        const to = this.screen(snap);
+        this.rubber.setAttribute("x1", String(from.x));
+        this.rubber.setAttribute("y1", String(from.y));
+        this.rubber.setAttribute("x2", String(to.x));
+        this.rubber.setAttribute("y2", String(to.y));
+        this.rubber.style.display = "";
+      }
+      return;
+    }
+    if (this.dragAtom >= 0) {
+      if (!this.dragging) {
+        this.dragging = true;
+        this.engine.drag_begin(this.dragAtom);
+      }
+      const p = ray.intersectPlane(this.dragPlane, new THREE.Vector3());
+      if (p) this.engine.drag_to(this.dragAtom, p.x, p.y, p.z);
+    } else if (this.twisting) {
+      const t = this.twisting;
+      const sa = this.screen(this.pos(t.a));
+      const sb = this.screen(this.pos(t.b));
+      const ax = sb.x - sa.x;
+      const ay = sb.y - sa.y;
+      const len = Math.hypot(ax, ay);
+      let delta: number;
+      if (len > 26) {
+        // drag across the bond to spin it
+        delta = ((ev.clientX - t.x0) * (-ay / len) + (ev.clientY - t.y0) * (ax / len)) / 70;
+      } else {
+        // looking down the bond (a Newman projection): turn around it like a dial
+        const mx = (sa.x + sb.x) / 2;
+        const my = (sa.y + sb.y) / 2;
+        const r = this.dom.getBoundingClientRect();
+        const now = Math.atan2(ev.clientY - r.top - my, ev.clientX - r.left - mx);
+        const then = Math.atan2(t.y0 - r.top - my, t.x0 - r.left - mx);
+        let step = now - then - t.last;
+        while (step > Math.PI) step -= 2 * Math.PI;
+        while (step < -Math.PI) step += 2 * Math.PI;
+        t.acc += step;
+        t.last = now - then;
+        delta = t.acc;
+      }
+      this.engine.twist_set(delta);
+    } else if (this.arrowFrom >= 0) {
+      const from = this.screen(this.pos(this.arrowFrom));
+      const r = this.dom.getBoundingClientRect();
+      const target = this.pickAtom(ray);
+      const to = target >= 0 && target !== this.arrowFrom ? this.screen(this.pos(target)) : { x: ev.clientX - r.left, y: ev.clientY - r.top };
+      const mx = (from.x + to.x) / 2;
+      const my = (from.y + to.y) / 2;
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      this.arrowPath.setAttribute("d", `M ${from.x} ${from.y} Q ${mx - dy * 0.35} ${my + dx * 0.35} ${to.x} ${to.y}`);
+      this.arrowPath.style.display = "";
+      if (target !== this.hoverAtom) {
+        this.hoverAtom = target === this.arrowFrom ? -1 : target;
+        this.paintState();
+      }
+    }
+  };
+
+  private snapFrom(atom: number, p: THREE.Vector3): THREE.Vector3 {
+    const a = this.pos(atom);
+    const ang = Math.round(Math.atan2(p.y - a.y, p.x - a.x) / (Math.PI / 6)) * (Math.PI / 6);
+    return new THREE.Vector3(a.x + 1.5 * Math.cos(ang), a.y + 1.5 * Math.sin(ang), 0);
+  }
+
+  private onUp = (ev: PointerEvent) => {
+    const d = this.down;
+    if (!d) return;
+    this.down = null;
+    this.controls.enabled = true;
+    if (this.dom.hasPointerCapture(d.id)) this.dom.releasePointerCapture(d.id);
+    this.rubber.style.display = "none";
+    this.arrowPath.style.display = "none";
+    if (ev.type === "pointercancel") {
+      this.cancelGesture();
+      return;
+    }
+    if (this.views.refresh()) this.rebind();
+    const ray = this.ray(ev.clientX, ev.clientY);
+    if (this.flat) this.upFlat(d, ray);
+    else this.upModel(d, ray);
+  };
+
+  private upFlat(d: NonNullable<ValenceScene["down"]>, ray: THREE.Ray) {
+    const e = this.engine;
+    const p = this.onGrid(ray);
+    const bondPair = (k: number): [number, number] => [this.views.bonds[k * 3], this.views.bonds[k * 3 + 1]];
+    if (this.tool === "select") {
+      if (d.moved) {
+        if (d.atom >= 0) this.listener.topology();
+        return;
+      }
+      if (d.atom >= 0) this.select(d.atom, null);
+      else if (d.bond >= 0) this.select(-1, bondPair(d.bond));
+      else this.select(-1, null);
+      return;
+    }
+    if (this.tool === "erase") {
+      if (d.moved) return;
+      if (d.atom >= 0) this.guard(() => e.delete_atom(d.atom));
+      else if (d.bond >= 0) {
+        const [a, b] = bondPair(d.bond);
+        this.guard(() => e.set_bond_order(a, b, 0));
+      }
+      this.select(-1, null);
+      this.touch();
+      return;
+    }
+    if (this.tool === "ring") {
+      if (d.moved || !p) return;
+      const [a, b] = d.bond >= 0 ? bondPair(d.bond) : [-1, -1];
+      this.guard(() => e.sketch_ring(this.ring.n, this.ring.aromatic, p.x, p.y, d.atom, a, b));
+      this.touch();
+      return;
+    }
+    if (this.tool !== "build") {
+      if (!d.moved) this.listener.notice("Fold the sketch into 3D to use this tool.", "info");
+      return;
+    }
+    if (d.atom >= 0) {
+      if (d.moved && p) {
+        const target = this.pickAtom(ray);
+        if (target >= 0 && target !== d.atom) {
+          this.guard(() => e.sketch_bond(d.atom, target, 0));
+        } else if (this.armed.kind === "element") {
+          const z = this.armed.z;
+          const q = this.snapFrom(d.atom, p);
+          this.guard(() => {
+            const i = e.sketch_add_atom(z, q.x, q.y);
+            e.sketch_bond(d.atom, i, 1);
+          });
+        }
+      } else if (this.armed.kind === "fragment") {
+        const frag = this.armed.smiles;
+        this.guard(() => e.attach(d.atom, frag));
+      } else if (this.views.elements[d.atom] !== this.armed.z) {
+        const z = this.armed.z;
+        this.guard(() => e.set_element(d.atom, z));
+      } else {
+        // clicking an atom with its own element armed grows the chain by one
+        this.guard(() => e.attach(d.atom, this.armedFragment()));
+      }
+    } else if (d.bond >= 0 && !d.moved) {
+      const [a, b] = bondPair(d.bond);
+      this.guard(() => e.sketch_bond(a, b, 0));
+    } else if (!d.moved && p) {
+      if (this.armed.kind === "element") {
+        const z = this.armed.z;
+        this.guard(() => e.sketch_add_atom(z, p.x, p.y));
+      } else {
+        this.listener.notice(`Click an atom to attach ${this.armed.name}.`, "info");
+      }
+    }
+    this.touch();
+  }
+
+  private upModel(d: NonNullable<ValenceScene["down"]>, ray: THREE.Ray) {
+    const e = this.engine;
+    const bondPair = (k: number): [number, number] => [this.views.bonds[k * 3], this.views.bonds[k * 3 + 1]];
+    if (this.dragAtom >= 0) {
+      const i = this.dragAtom;
+      this.dragAtom = -1;
+      if (this.dragging) {
+        this.dragging = false;
+        e.drag_end(i);
+        this.touch();
+      } else {
+        this.select(i, null);
+      }
+      return;
+    }
+    if (this.twisting) {
+      this.twisting = null;
+      e.twist_end();
+      this.readDef = null;
+      this.tagsStale = true;
+      this.listener.twist(null);
+      return;
+    }
+    if (this.arrowFrom >= 0) {
+      const from = this.arrowFrom;
+      this.arrowFrom = -1;
+      const to = this.pickAtom(ray);
+      this.hoverAtom = -1;
+      if (to >= 0 && to !== from) {
+        this.guard(() => this.listener.notice(e.curly_arrow(from, to), "info"));
+        this.select(-1, null);
+        this.touch();
+      } else {
+        this.paintState();
+      }
+      return;
+    }
+    if (d.moved) return;
+    if (this.tool === "build") {
+      if (d.atom >= 0) {
+        const frag = this.armedFragment();
+        this.guard(() => {
+          const i = e.attach(d.atom, frag);
+          this.selAtom = i;
+          this.selBond = null;
+        });
+        this.touch();
+        this.listener.selection({ atom: this.selAtom >= 0 ? this.selAtom : null, bond: null });
+      } else if (this.armed.kind === "element") {
+        const z = this.armed.z;
+        const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(this.camera.getWorldDirection(new THREE.Vector3()), this.controls.target);
+        const p = ray.intersectPlane(plane, new THREE.Vector3());
+        if (p) this.guard(() => e.spawn(z, p.x, p.y, p.z));
+        this.touch();
+      } else {
+        this.listener.notice(`Click an atom to attach ${this.armed.name}.`, "info");
+      }
+      return;
+    }
+    if (this.tool === "erase") {
+      if (d.atom >= 0) this.guard(() => e.delete_atom(d.atom));
+      else if (d.bond >= 0) {
+        const [a, b] = bondPair(d.bond);
+        const order = this.views.bonds[d.bond * 3 + 2];
+        this.guard(() => e.set_bond_order(a, b, order === AROMATIC ? 0 : order - 1));
+      } else return;
+      this.select(-1, null);
+      this.touch();
+      return;
+    }
+    if (d.atom >= 0) this.select(d.atom, null);
+    else if (d.bond >= 0) this.select(-1, bondPair(d.bond));
+    else this.select(-1, null);
+  }
+
+  private onLeave = () => {
+    if (!this.down && (this.hoverAtom >= 0 || this.hoverBond >= 0)) {
+      this.hoverAtom = -1;
+      this.hoverBond = -1;
+      this.hoop.visible = false;
+      this.paintState();
+    }
+  };
+
+  private hover(cx: number, cy: number) {
+    if (this.views.atoms === 0) return;
+    const ray = this.ray(cx, cy);
+    const atom = this.pickAtom(ray);
+    const bond = atom < 0 ? this.pickBond(ray) : -1;
+    if (atom === this.hoverAtom && bond === this.hoverBond) return;
+    this.hoverAtom = atom;
+    this.hoverBond = bond;
+    this.dom.style.cursor = atom >= 0 || bond >= 0 ? "pointer" : "";
+    // rotation hoop on single bonds while the twist tool is armed
+    let hoop = false;
+    if (!this.flat && this.tool === "twist" && bond >= 0 && this.views.bonds[bond * 3 + 2] === 1) {
+      const a = this.pos(this.views.bonds[bond * 3]);
+      const b = this.pos(this.views.bonds[bond * 3 + 1]);
+      this.hoop.position.copy(a).add(b).multiplyScalar(0.5);
+      this.hoop.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), b.sub(a).normalize());
+      hoop = true;
+    }
+    this.hoop.visible = hoop;
+    this.paintState();
+  }
+
+  /** Drop from the dock (HTML drag and drop): attach to the atom under the pointer. */
+  dropAt(cx: number, cy: number, armed: Armed): boolean {
+    if (this.latticeOn) return false;
+    if (this.views.refresh()) this.rebind();
+    const ray = this.ray(cx, cy);
+    const atom = this.pickAtom(ray);
+    const e = this.engine;
+    const frag = armed.kind === "fragment" ? armed.smiles : fragmentFor(this.info(armed.z).sym);
+    let ok = false;
+    if (atom >= 0) ok = this.guard(() => e.attach(atom, frag));
+    else if (armed.kind === "element") {
+      const p = this.flat
+        ? this.onGrid(ray)
+        : ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(this.camera.getWorldDirection(new THREE.Vector3()), this.controls.target), new THREE.Vector3());
+      if (p) ok = this.guard(() => e.spawn(armed.z, p.x, p.y, p.z));
+    } else {
+      this.listener.notice(`Drop ${armed.name} on an atom.`, "info");
+    }
+    this.hoverAtom = -1;
+    this.touch();
+    return ok;
+  }
+
+  /** Highlight the atom under a dock item being dragged over the canvas. */
+  dragOver(cx: number, cy: number) {
+    const atom = this.pickAtom(this.ray(cx, cy));
+    if (atom !== this.hoverAtom) {
+      this.hoverAtom = atom;
+      this.paintState();
+    }
+  }
+
+  // ------------------------------------------------------------------ tags
+
+  private buildFlatTags() {
+    this.flatDefs = [];
+    if (!this.flat) return;
+    const v = this.views;
+    const sub = ["", "", "₂", "₃", "₄"];
+    for (let i = 0; i < v.atoms; i++) {
+      const z = v.elements[i];
+      const info = JSON.parse(this.engine.atom_info(i)) as AtomInfo;
+      if (z === 6 && info.degree > 0 && info.charge === 0 && info.isotope === 0) continue;
+      let text = info.sym;
+      if (info.implicitH > 0) text += "H" + (sub[info.implicitH] ?? String(info.implicitH));
+      if (info.charge !== 0) text += (Math.abs(info.charge) > 1 ? Math.abs(info.charge) : "") + (info.charge > 0 ? "+" : "−");
+      if (info.isotope > 0) text = String(info.isotope) + text;
+      this.flatDefs.push({ text, cls: "tag tag-atom", atom: i });
+    }
+  }
+
+  /** R/S and E/Z chips, positioned on their atoms and bonds. */
+  setStereoTags(stereo: { atom: number; label: string }[], ez: { a: number; b: number; label: string }[]) {
+    this.stereoDefs = [
+      ...stereo.map((s) => ({ text: s.label, cls: "tag tag-chip", kind: "rs", atom: s.atom, lift: 26 })),
+      ...ez.map((s) => ({ text: s.label, cls: "tag tag-chip", kind: "ez", bond: [s.a, s.b] as [number, number], lift: 18 })),
+    ];
+    this.tagsStale = true;
+    this.dirty = true;
+  }
+
+  private updateTwistRead() {
+    const t = this.twisting;
+    if (!t) return;
+    const angle = this.engine.twist_angle();
+    this.readDef = { text: `${angle.toFixed(0)}°`, cls: "tag tag-read", bond: [t.a, t.b], lift: 34 };
+    this.tagsStale = true;
+    if (this.frameNo % 3 === 0) this.listener.twist({ a: t.a, b: t.b, angle });
+    const a = this.pos(t.a);
+    const b = this.pos(t.b);
+    this.hoop.position.copy(a).add(b).multiplyScalar(0.5);
+    this.hoop.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), b.sub(a).normalize());
+    this.hoop.visible = true;
+  }
+
+  private placeTags() {
+    if (this.tagsStale) {
+      this.tagsStale = false;
+      const defs: TagDef[] = this.latticeOn ? [] : this.flat ? this.flatDefs : [...this.stereoDefs];
+      if (this.readDef && !this.latticeOn) defs.push(this.readDef);
+      while (this.tags.length < defs.length) {
+        const el = document.createElement("span");
+        this.tagLayer.appendChild(el);
+        this.tags.push({ el, lift: 0 });
+      }
+      this.tags.forEach((t, k) => {
+        const def = defs[k];
+        if (!def) {
+          t.el.style.display = "none";
+          t.atom = undefined;
+          t.bond = undefined;
+          return;
+        }
+        t.el.style.display = "";
+        t.el.className = def.cls;
+        if (def.kind) t.el.dataset.kind = def.kind;
+        else delete t.el.dataset.kind;
+        if (t.el.textContent !== def.text) t.el.textContent = def.text;
+        t.atom = def.atom;
+        t.bond = def.bond;
+        t.lift = def.lift ?? 0;
+      });
+    }
+    const n = this.views.atoms;
+    const p = new THREE.Vector3();
+    const q = new THREE.Vector3();
+    for (const t of this.tags) {
+      if (t.atom === undefined && !t.bond) continue;
+      if (t.atom !== undefined) {
+        if (t.atom >= n) {
+          t.el.style.display = "none";
+          continue;
+        }
+        this.pos(t.atom, p);
+      } else if (t.bond) {
+        if (t.bond[0] >= n || t.bond[1] >= n) {
+          t.el.style.display = "none";
+          continue;
+        }
+        this.pos(t.bond[0], p).add(this.pos(t.bond[1], q)).multiplyScalar(0.5);
+      }
+      const s = this.screen(p);
+      t.el.style.visibility = s.visible ? "visible" : "hidden";
+      t.el.style.transform = `translate3d(${s.x.toFixed(1)}px, ${(s.y - t.lift).toFixed(1)}px, 0) translate(-50%, -50%)`;
+    }
+  }
+
+  // ------------------------------------------------------------------ energy trace
+
+  attachTrace(canvas: HTMLCanvasElement | null) {
+    this.traceCanvas = canvas;
+    this.drawTrace();
+  }
+
+  private pushTrace(e: number) {
+    if (this.traceLen < this.trace.length) this.trace[this.traceLen++] = e;
+    else {
+      this.trace.copyWithin(0, 1);
+      this.trace[this.trace.length - 1] = e;
+    }
+    if (this.frameNo % 2 === 0) this.drawTrace();
+  }
+
+  private drawTrace() {
+    const c = this.traceCanvas;
+    if (!c) return;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    const dpr = Math.min(window.devicePixelRatio, 2);
+    const w = c.clientWidth;
+    const h = c.clientHeight;
+    if (c.width !== Math.round(w * dpr)) {
+      c.width = Math.round(w * dpr);
+      c.height = Math.round(h * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const n = this.traceLen;
+    if (n < 2) return;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = 0; i < n; i++) {
+      // log scale: the first steps of a fold shed thousands of kcal/mol
+      const v = Math.log10(Math.max(this.trace[i] - this.traceFloor(), 0) + 1);
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
+    }
+    const span = Math.max(hi - lo, 1e-3);
+    const y = (i: number) => {
+      const v = Math.log10(Math.max(this.trace[i] - this.traceFloor(), 0) + 1);
+      return h - 3 - ((v - lo) / span) * (h - 8);
+    };
+    const x = (i: number) => (i / (Math.max(n, 48) - 1)) * (w - 4) + 2;
+    const grad = ctx.createLinearGradient(0, 0, w, 0);
+    grad.addColorStop(0, "#ff5470");
+    grad.addColorStop(0.35, "#ffb84d");
+    grad.addColorStop(1, "#35e0d0");
+    ctx.beginPath();
+    ctx.moveTo(x(0), y(0));
+    for (let i = 1; i < n; i++) ctx.lineTo(x(i), y(i));
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = 1.6;
+    ctx.lineJoin = "round";
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x(n - 1), y(n - 1), 2.6, 0, Math.PI * 2);
+    ctx.fillStyle = "#35e0d0";
+    ctx.fill();
+  }
+
+  private traceFloor(): number {
+    let lo = Infinity;
+    for (let i = 0; i < this.traceLen; i++) lo = Math.min(lo, this.trace[i]);
+    return lo;
+  }
+
+  // ------------------------------------------------------------------ test hook
+
+  /** Read-only probes for the Playwright acceptance tests (window.__valence). */
+  private installTestHook() {
+    const e = this.engine;
+    const hook = {
+      ready: true,
+      atomCount: () => e.atom_count(),
+      isFlat: () => e.is_flat(),
+      settled: () => e.settled(),
+      energy: () => e.energy(),
+      smiles: () => e.smiles(),
+      pointGroup: () => e.point_group(),
+      element: (i: number) => (this.views.refresh(), this.views.elements[i]),
+      neighbors: (i: number) => Array.from(e.neighbors(i)),
+      angle: (a: number, b: number, c: number) => e.measure_angle(a, b, c),
+      dihedral: (a: number, b: number, c: number, d: number) => e.measure_dihedral(a, b, c, d),
+      summary: () => JSON.parse(e.summary()),
+      /** Client coordinates of an atom's centre. */
+      project: (i: number) => {
+        if (this.views.refresh()) this.rebind();
+        const s = this.screen(this.pos(i));
+        const r = this.dom.getBoundingClientRect();
+        return { x: s.x + r.left, y: s.y + r.top, visible: s.visible };
+      },
+      /** Index of the atom a click at these client coordinates would hit (-1 for none). */
+      atomAt: (x: number, y: number) => {
+        if (this.views.refresh()) this.rebind();
+        return this.pickAtom(this.ray(x, y));
+      },
+      /** Client coordinates of a spot on the canvas with no atom or bond under it. */
+      emptySpot: () => {
+        const r = this.dom.getBoundingClientRect();
+        for (const [fx, fy] of [
+          [0.5, 0.5],
+          [0.42, 0.4],
+          [0.6, 0.6],
+          [0.5, 0.7],
+          [0.4, 0.62],
+        ]) {
+          const x = r.left + r.width * fx;
+          const y = r.top + r.height * fy;
+          const ray = this.ray(x, y);
+          if (this.pickAtom(ray) < 0 && this.pickBond(ray) < 0) return { x, y };
+        }
+        return { x: r.left + r.width * 0.5, y: r.top + r.height * 0.5 };
+      },
+    };
+    (window as unknown as Record<string, unknown>).__valence = hook;
+  }
+}
