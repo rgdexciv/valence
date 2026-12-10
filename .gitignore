@@ -9,3 +9,6 @@ playwright-report/
 !.env.example
 *.tsbuildinfo
 .taste-skill/
+
+.vercel
+.env*
