@@ -83,3 +83,19 @@ export const loadCustomElements = () => safe(() => run<CustomElement[] | undefin
 export const listLibrary = () => safe(() => run<LibraryItem[]>(LIB, "readonly", (s) => s.getAll()), []);
 export const addToLibrary = (item: LibraryItem) => safe(() => run(LIB, "readwrite", (s) => s.add(item)).then(() => true), false);
 export const removeFromLibrary = (id: number) => safe(() => run(LIB, "readwrite", (s) => s.delete(id)).then(() => true), false);
+
+/** One step of a lesson: a molecule exactly as it was, how it was drawn, and an optional caption. */
+export interface Slide {
+  id: string;
+  name: string;
+  formula: string;
+  /** Lossless workspace text (Engine.export_state). */
+  state: string;
+  flat: boolean;
+  view: string;
+  title: Title | null;
+  caption: string;
+}
+
+export const saveDeck = (slides: Slide[]) => safe(() => run(KV, "readwrite", (s) => s.put(slides, "deck")).then(() => true), false);
+export const loadDeck = () => safe(() => run<Slide[] | undefined>(KV, "readonly", (s) => s.get("deck")).then((v) => (Array.isArray(v) ? v : [])), [] as Slide[]);

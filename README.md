@@ -27,8 +27,9 @@ valence/
         ├── shaders/          GLSL: studio lighting, atoms, bonds, glass, raymarched fields, grid
         ├── canvas/           the Three.js scene (instancing, picking, tools, fold animation) and
         │                     its render pipeline (shadows, ambient occlusion, tone mapping)
-        ├── components/       dock, inspector, atlas, lattice, orbitals, lab
-        └── store/            workspace state, IndexedDB autosave, lab links
+        ├── components/       dock, inspector, atlas, lattice, orbitals, present, stage
+        ├── remote/           presenting: encrypted link, MQTT client, stage and phone sessions
+        └── store/            workspace state, IndexedDB autosave, lesson deck
 ```
 
 The kernel owns the molecule. Each frame the solver takes a few gradient steps and writes
@@ -64,8 +65,9 @@ On Windows with Rust inside WSL, the root `package.json` wraps these:
 
 | Suite | Command | What it checks |
 | --- | --- | --- |
-| Kernel | `bash scripts/test-core.sh` | SMILES and MOL round trips, analytic gradients against finite differences, VSEPR shapes, CIP labels for all chiral amino acids, point groups, SN2 inversion, twists and ring flips, lattices, Hueckel levels, and that every Atlas molecule folds to a converged geometry |
+| Kernel | `bash scripts/test-core.sh` | SMILES and MOL round trips, analytic gradients against finite differences, VSEPR shapes, CIP labels for all chiral amino acids, point groups, SN2 inversion, twists and ring flips, lattices, Hueckel levels, exact state mirroring, and that every Atlas molecule folds to a converged geometry |
 | End to end | `cd apps/web && npm run test:e2e` | Runs in Microsoft Edge (`VALENCE_GPU=1` uses the real GPU): the first-visit fold, the fold to a chair, the two acceptance geometries below, graph integrity through fold and flatten, and that panels never overlap at desktop, laptop and phone widths |
+| Presenting | `cd apps/web && npx playwright test e2e/present.spec.ts` | A stage window mirrors the workbench to 0.01 Å (selection, hold, blank, caption); the stage follows the presenter's camera, orbitals, lattices and a lesson deck; a phone pairs over the public relay and the same QR code is refused a second time (needs internet) |
 
 Acceptance geometries, both driven through the real interface:
 
@@ -88,13 +90,54 @@ Acceptance geometries, both driven through the real interface:
 - Hapticity (ferrocene, Zeise's salt) and E/Z notation in written SMILES are not supported.
 - Element data covers hydrogen to radon, plus any elements you define.
 
-## Lab sessions
+## Presenting
 
-A lab link carries the whole molecule, the task text and the frozen reference inside the URL
-fragment, so it needs no server. Live rooms use Supabase Realtime broadcast and switch on when
-`NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are set in `apps/web/.env.local`.
+Teach from your phone while the class watches the big screen.
 
-Live rooms have no accounts. The 16-character room code is the only key: anyone who holds it can
-send a molecule or a result to the room. Messages are validated, and a received molecule is only
-loaded after the student accepts it. To enforce roles on the server, add Supabase Auth, switch the
-channel to `private: true` and write RLS policies on `realtime.messages`.
+1. On the computer connected to the screen or projector, open `/stage` on the live site
+   (https://valence-rho-eight.vercel.app/stage). It shows a QR code.
+2. Scan it with your phone. The phone opens the full workbench and becomes the controller.
+3. Everything you do on the phone (drawing, folding, twisting, curly arrows, orbitals,
+   lattices, selecting an atom) happens on the stage too, re-framed for its wide screen.
+
+Presenting from one computer to a second screen works without a phone: **Present → Open a
+stage window**, then drag that window to the projector.
+
+What the presenter controls (Present panel, and the bar at the top while live):
+
+- **Hold** freezes the stage while you prepare the next molecule; releasing it catches the
+  stage up in one step. **Blank** fades it to black.
+- **Stage camera**: follow your view, auto-frame, or turntable.
+- **On the screen**: name and formula, live readout (energy, point group, dipole, orbital),
+  selection details, a spotlight on the selected atom, element labels, R/S and E/Z labels,
+  narrated mechanisms (curly arrows are replayed with the leaving group's arrow), scale bar,
+  text size, and a graphite background for washed-out projectors.
+- **Caption**: one line for the room.
+- **Lesson**: a deck of molecules, each kept with its exact geometry, view and caption,
+  stepped through with Next and Previous. It lives on the phone.
+- **Compare shapes**: freeze the current shape as a ghost and show how far, and how much
+  energy, the molecule has moved from it.
+
+On the stage's keyboard: **F** full screen, **P** show a new pairing code (another phone can
+take over), **B** blank, **0** re-frame.
+
+### How the link works
+
+There is no server of our own and no database. The phone and the stage talk through two
+public MQTT brokers at once (EMQX and HiveMQ), so either can fail without dropping the link,
+and switch to a direct WebRTC data channel when the network allows it (same Wi-Fi without
+client isolation). Two windows of one browser use a BroadcastChannel instead.
+
+- Every message is sealed with AES-GCM. The key is derived from a secret in the QR code's URL
+  fragment, which browsers never send to a server; the brokers only see ciphertext.
+- The QR code works once. The first phone to use it receives a fresh session secret and the
+  pairing secret is dropped, so a photo of the screen taken later is worthless. Press **P** to
+  pair a different phone; the previous one is told to stop.
+- The phone's engine is wrapped so each editing call is repeated on the stage's engine. Both
+  kernels are deterministic; when the phone's model comes to rest, the stage snaps to its exact
+  positions, so the room sees the same geometry to a hundredth of an ångström.
+- Messages are numbered. A lost message makes the stage ask for a full snapshot
+  (`Engine.export_state`, which keeps what a MOL file loses: implicit hydrogens, stereo seeds,
+  both coordinate sets).
+- The public brokers are free services with no uptime promise. If one is down the other
+  carries the link; if both are, presenting pauses until one returns.

@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Studio } from "@/canvas/studio";
 import { swatch } from "@/lib/swatch";
+import type { CamPose, LabelMode } from "@/remote/protocol";
 import { atomFrag, atomVert, glassFrag, glassVert } from "@/shaders/atoms";
 import { bondFrag, bondVert } from "@/shaders/bonds";
 import { gridFrag, gridVert, volumeFrag, volumeVert } from "@/shaders/volume";
@@ -26,6 +27,8 @@ export interface SceneListener {
   settled(): void;
   notice(text: string, kind: "info" | "error"): void;
   twist(state: { a: number; b: number; angle: number } | null): void;
+  /** The user moved the camera (only while camera reporting is on). */
+  camera?(pose: CamPose): void;
 }
 interface Tag {
   el: HTMLSpanElement;
@@ -176,6 +179,29 @@ export class ValenceScene {
   private touched = false;
   private refit = false;
 
+  // ---- presenting
+  /** A stage: nothing on the canvas responds to the pointer. */
+  private passive = false;
+  private reporting = false;
+  private userCam = false;
+  private userCamUntil = 0;
+  private lastPoseAt = 0;
+  private finalPose = false;
+  /** Camera pose the stage eases toward (the controller's view). */
+  private goal: CamPose | null = null;
+  private turntable = false;
+  private lastTick = 0;
+  private beaconOn = false;
+  private beacon: THREE.Mesh;
+  private ping: THREE.Mesh;
+  /** Curly arrows being replayed, fixed at the geometry before the electrons moved. */
+  private flash: { arrows: { from: THREE.Vector3; to: THREE.Vector3; path: SVGPathElement }[]; start: number } | null = null;
+  private labelMode: LabelMode = "off";
+  private labelDefs: TagDef[] = [];
+  private twin: { a: number; b: number } | null = null;
+  /** Screen fractions kept clear when framing (the stage's overlays); null = workbench chrome. */
+  private insets: { top: number; bottom: number; side: number } | null = null;
+
   constructor(
     container: HTMLElement,
     tagLayer: HTMLElement,
@@ -310,6 +336,17 @@ export class ValenceScene {
     this.dipoleArrow.visible = false;
     this.over.add(this.dipoleArrow);
 
+    // the presenter's spotlight: a steady ring and an expanding echo, always facing the room
+    const ringMat = () => new THREE.MeshBasicMaterial({ color: SIGNAL, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+    this.beacon = new THREE.Mesh(new THREE.RingGeometry(0.88, 1, 72), ringMat());
+    this.ping = new THREE.Mesh(new THREE.RingGeometry(0.95, 1, 72), ringMat());
+    for (const m of [this.beacon, this.ping]) {
+      m.visible = false;
+      m.renderOrder = 7;
+      m.frustumCulled = false;
+      this.over.add(m);
+    }
+
     this.ghost = new THREE.InstancedMesh(
       new THREE.IcosahedronGeometry(1, 1),
       new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.22 }),
@@ -378,7 +415,14 @@ export class ValenceScene {
     this.controls.addEventListener("change", () => (this.dirty = true));
     this.controls.addEventListener("start", () => {
       this.touched = true;
+      this.userCam = true;
       this.framing?.kill();
+    });
+    this.controls.addEventListener("end", () => {
+      this.userCam = false;
+      // damping carries the camera on for a moment after the finger lifts
+      this.userCamUntil = performance.now() + 900;
+      this.finalPose = true;
     });
 
     this.views.refresh();
@@ -413,6 +457,7 @@ export class ValenceScene {
     this.renderer.dispose();
     this.dom.remove();
     this.tags.forEach((t) => t.el.remove());
+    this.clearFlash();
     this.arrowPath.remove();
     this.rubber.remove();
     this.defs.remove();
@@ -530,6 +575,7 @@ export class ValenceScene {
     this.hoverBond = -1;
     this.paintState();
     this.buildFlatTags();
+    this.buildLabels();
     this.tagsStale = true;
     this.dirty = true;
   }
@@ -629,6 +675,8 @@ export class ValenceScene {
   private tick = (now: number) => {
     this.raf = requestAnimationFrame(this.tick);
     this.frameNo++;
+    const dt = Math.min(Math.max((now - this.lastTick) / 1000, 0), 0.1);
+    this.lastTick = now;
     const e = this.engine;
     let moved = false;
     if (!this.flat && !this.latticeOn && !this.unfolding && this.views.atoms > 0) {
@@ -671,7 +719,11 @@ export class ValenceScene {
         this.fieldClock = 1;
       }
     }
-    this.controls.update();
+    this.controls.autoRotate = this.turntable && (!this.flat || this.latticeOn) && !this.timeline?.isActive();
+    this.easeFollow(dt);
+    const camMoved = this.controls.update();
+    if (this.reporting) this.reportPose(now, camMoved);
+    this.animateOverlays(now);
     if (this.dirty) {
       this.dirty = false;
       if (this.volume.visible) {
@@ -742,12 +794,13 @@ export class ValenceScene {
     const c = n > 0 ? lo.clone().add(hi).multiplyScalar(0.5) : new THREE.Vector3();
     const w = Math.max(this.dom.clientWidth, 1);
     const h = Math.max(this.dom.clientHeight, 1);
-    const above = 28;
+    const ins = this.insets;
+    const above = ins ? ins.top * h : 28;
     // on a phone the orbital panel takes the lower half of the stage
-    const below = this.view === "orbital" && w < 768 ? Math.min(384, h * 0.52) : 84;
+    const below = ins ? ins.bottom * h : this.view === "orbital" && w < 768 ? Math.min(384, h * 0.52) : 84;
     const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     const ty = tan * Math.max((h - above - below) / h, 0.3);
-    const tx = tan * (w / h) * Math.max((w - 40) / w, 0.5);
+    const tx = tan * (w / h) * (ins ? Math.max(1 - 2 * ins.side, 0.5) : Math.max((w - 40) / w, 0.5));
     // room for what is drawn around each nucleus in this view
     const pad = this.flat ? 0.5 : this.view === "sticks" || this.latticeOn ? 0.5 : 1.9;
     let dist = this.flat ? 14 : 7;
@@ -819,6 +872,7 @@ export class ValenceScene {
     }
     this.setGlass(this.view === "fill" && !flat && !this.latticeOn && this.views.atoms > 0);
     if (flat) this.volume.visible = false;
+    this.buildLabels();
     this.tagsStale = true;
     this.dirty = true;
   }
@@ -1251,7 +1305,7 @@ export class ValenceScene {
   }
 
   private onDown = (ev: PointerEvent) => {
-    if (ev.button !== 0 || this.latticeOn || this.unfolding) return;
+    if (this.passive || ev.button !== 0 || this.latticeOn || this.unfolding) return;
     if (this.views.refresh()) this.rebind();
     const ray = this.ray(ev.clientX, ev.clientY);
     const atom = this.pickAtom(ray);
@@ -1297,7 +1351,7 @@ export class ValenceScene {
   };
 
   private onMove = (ev: PointerEvent) => {
-    if (this.latticeOn || this.unfolding) return;
+    if (this.passive || this.latticeOn || this.unfolding) return;
     const d = this.down;
     if (!d) {
       this.hover(ev.clientX, ev.clientY);
@@ -1614,6 +1668,265 @@ export class ValenceScene {
     }
   }
 
+  // ------------------------------------------------------------------ presenting
+
+  /** Stage mode: the canvas only displays. */
+  setPassive(on: boolean) {
+    this.passive = on;
+    this.dom.style.cursor = on ? "none" : "";
+    if (on) this.cancelGesture();
+  }
+
+  /** Controller mode: report the user's camera moves through the listener. */
+  reportCamera(on: boolean) {
+    this.reporting = on;
+  }
+
+  /** This view, relative to the framed view, so a stage of another shape can match it. */
+  cameraPose(): CamPose {
+    const o = this.orbitNow();
+    const f = this.fit(o.polar, o.azimuth);
+    const t = this.controls.target;
+    return { p: o.polar, a: o.azimuth, k: o.radius / Math.max(f.dist, 1e-3), t: [t.x - f.target.x, t.y - f.target.y, t.z - f.target.z] };
+  }
+
+  private reportPose(now: number, moved: boolean) {
+    const live = this.userCam || now < this.userCamUntil;
+    if (moved && live && now - this.lastPoseAt > 45) {
+      this.lastPoseAt = now;
+      this.listener.camera?.(this.cameraPose());
+    } else if (!live && this.finalPose) {
+      // one exact pose once the camera has come to rest
+      this.finalPose = false;
+      this.listener.camera?.(this.cameraPose());
+    }
+  }
+
+  /** Ease the camera toward a controller's pose; null hands the camera back to auto-framing. */
+  follow(pose: CamPose | null) {
+    this.goal = pose;
+    if (pose) {
+      this.touched = true;
+      this.framing?.kill();
+    }
+    this.dirty = true;
+  }
+
+  private easeFollow(dt: number) {
+    const g = this.goal;
+    if (!g || this.timeline?.isActive() || this.controls.autoRotate || dt <= 0) return;
+    const f = this.fit(g.p, g.a);
+    const o = this.orbitNow();
+    const t = this.controls.target;
+    let da = g.a - o.azimuth;
+    while (da > Math.PI) da -= 2 * Math.PI;
+    while (da < -Math.PI) da += 2 * Math.PI;
+    const dist = f.dist * g.k;
+    const tx = f.target.x + g.t[0];
+    const ty = f.target.y + g.t[1];
+    const tz = f.target.z + g.t[2];
+    const err = Math.abs(da) + Math.abs(g.p - o.polar) + (Math.abs(dist - o.radius) + Math.hypot(tx - t.x, ty - t.y, tz - t.z)) / Math.max(dist, 1);
+    if (err < 2e-4) return;
+    // critically damped feel: about 120 ms to close most of the gap, whatever the frame rate
+    const k = 1 - Math.exp(-dt / 0.12);
+    t.set(t.x + (tx - t.x) * k, t.y + (ty - t.y) * k, t.z + (tz - t.z) * k);
+    this.setOrbit(o.polar + (g.p - o.polar) * k, o.azimuth + da * k, o.radius + (dist - o.radius) * k);
+    this.dirty = true;
+  }
+
+  /** Keep these fractions of the screen clear of the molecule when framing. */
+  setInsets(top: number, bottom: number, side: number) {
+    const i = this.insets;
+    if (i && i.top === top && i.bottom === bottom && i.side === side) return;
+    this.insets = { top, bottom, side };
+    if (!this.touched && !this.timeline?.isActive()) this.frame(true);
+    this.dirty = true;
+  }
+
+  setTurntable(on: boolean, speed: number) {
+    this.turntable = on;
+    this.controls.autoRotateSpeed = speed;
+    if (on) this.goal = null;
+    this.dirty = true;
+  }
+
+  /** Busy with an animation of its own (folding, flattening): corrections wait. */
+  busyAnimating(): boolean {
+    return this.unfolding || !!this.timeline?.isActive();
+  }
+
+  setLabels(mode: LabelMode) {
+    if (mode === this.labelMode) return;
+    this.labelMode = mode;
+    this.buildLabels();
+    this.tagsStale = true;
+    this.dirty = true;
+  }
+
+  private buildLabels() {
+    this.labelDefs = [];
+    if (this.flat || this.labelMode === "off") return;
+    const v = this.views;
+    for (let i = 0; i < v.atoms; i++) {
+      const z = v.elements[i];
+      if (this.labelMode === "hetero" && (z === 6 || z === 1)) continue;
+      if (this.labelMode === "heavy" && z === 1) continue;
+      let text = this.info(z).sym;
+      const formal = (JSON.parse(this.engine.atom_info(i)) as AtomInfo | null)?.charge ?? 0;
+      if (formal !== 0) text += (Math.abs(formal) > 1 ? Math.abs(formal) : "") + (formal > 0 ? "+" : "−");
+      this.labelDefs.push({ text, cls: "tag tag-label", atom: i, z });
+    }
+  }
+
+  setBeacon(on: boolean) {
+    this.beaconOn = on;
+    this.dirty = true;
+  }
+
+  /**
+   * Run a curly-arrow mechanism and replay it for the room: the arrow the presenter drew, plus
+   * one for each bond that broke, from that bond to the atom that kept its electrons (the
+   * leaving group). Both are drawn on the geometry from just before the electrons moved.
+   */
+  flashMechanism<T>(from: number, to: number, run: () => T): T {
+    if (this.views.refresh()) this.rebind();
+    const n = this.views.atoms;
+    const pos = Float32Array.from(this.views.positions);
+    const pair = (k: number, b: Uint32Array) => `${Math.min(b[k * 3], b[k * 3 + 1])}:${Math.max(b[k * 3], b[k * 3 + 1])}`;
+    const before = new Set<string>();
+    for (let k = 0; k < this.views.bonds.length / 3; k++) before.add(pair(k, this.views.bonds));
+    const charge = (i: number) => (JSON.parse(this.engine.atom_info(i)) as AtomInfo | null)?.charge ?? 0;
+    const q0 = Array.from({ length: n }, (_, i) => charge(i));
+    const r = run();
+    if (this.views.refresh()) this.rebind();
+    const at = (i: number) => new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+    const ends: { from: THREE.Vector3; to: THREE.Vector3 }[] = [];
+    if (from < n && to < n) ends.push({ from: at(from), to: at(to) });
+    const after = new Set<string>();
+    for (let k = 0; k < this.views.bonds.length / 3; k++) after.add(pair(k, this.views.bonds));
+    if (this.views.atoms === n) {
+      for (const key of before) {
+        if (after.has(key)) continue;
+        const [a, b] = key.split(":").map(Number);
+        const sink = charge(a) - q0[a] <= charge(b) - q0[b] ? a : b;
+        ends.push({ from: at(a).add(at(b)).multiplyScalar(0.5), to: at(sink) });
+      }
+    }
+    this.clearFlash();
+    const ns = "http://www.w3.org/2000/svg";
+    this.flash = {
+      start: performance.now(),
+      arrows: ends.map((e) => {
+        const path = document.createElementNS(ns, "path");
+        for (const [k, v] of Object.entries({ fill: "none", stroke: SIGNAL, "stroke-width": "3", "stroke-linecap": "round", pathLength: "1" })) path.setAttribute(k, v);
+        this.overlay.appendChild(path);
+        return { ...e, path };
+      }),
+    };
+    this.dirty = true;
+    return r;
+  }
+
+  private clearFlash() {
+    this.flash?.arrows.forEach((a) => a.path.remove());
+    this.flash = null;
+  }
+
+  /** Show the controller's twist: the hoop around the bond and the live dihedral. */
+  mirrorTwist(a: number, b: number) {
+    if (a < 0) {
+      this.twin = null;
+      this.readDef = null;
+      this.hoop.visible = false;
+    } else {
+      this.twin = { a, b };
+    }
+    this.tagsStale = true;
+    this.dirty = true;
+  }
+
+  private animateOverlays(now: number) {
+    const n = this.views.atoms;
+    // spotlight
+    const sel = this.selAtom >= 0 && this.selAtom < n ? this.selAtom : -1;
+    const bond = this.selBond && this.selBond[0] < n && this.selBond[1] < n ? this.selBond : null;
+    const lit = this.beaconOn && !this.latticeOn && (sel >= 0 || bond !== null);
+    if (lit) {
+      const p = new THREE.Vector3();
+      let r: number;
+      if (sel >= 0) {
+        this.pos(sel, p);
+        const z = this.views.elements[sel];
+        r = this.flat ? 0.55 : this.view === "fill" ? this.info(z).rvdw * 0.82 : this.ballRadius(z) * 1.75 + 0.12;
+      } else {
+        const q = new THREE.Vector3();
+        this.pos(bond![0], p).add(this.pos(bond![1], q)).multiplyScalar(0.5);
+        r = 0.42;
+      }
+      const phase = ((now % 1500) / 1500);
+      this.beacon.position.copy(p);
+      this.beacon.quaternion.copy(this.camera.quaternion);
+      this.beacon.scale.setScalar(r * (1 + 0.04 * Math.sin(now / 160)));
+      this.ping.position.copy(p);
+      this.ping.quaternion.copy(this.camera.quaternion);
+      this.ping.scale.setScalar(r * (1 + 1.1 * phase));
+      (this.ping.material as THREE.MeshBasicMaterial).opacity = 0.55 * (1 - phase) ** 2;
+      this.dirty = true;
+    }
+    if (this.beacon.visible !== lit) {
+      this.beacon.visible = lit;
+      this.ping.visible = lit;
+      this.dirty = true;
+    }
+    // curly-arrow replay: the first arrow draws itself, the leaving group's follows it
+    const f = this.flash;
+    if (f) {
+      const age = now - f.start;
+      if (age > 3400) this.clearFlash();
+      else {
+        f.arrows.forEach((arrow, k) => {
+          const t = age - k * 380;
+          const a = this.screen(arrow.from);
+          const b = this.screen(arrow.to);
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          // pull the head back so it stops at the atom's edge, not its centre
+          const len = Math.max(Math.hypot(dx, dy), 1);
+          const pull = Math.min(14, len * 0.2);
+          const bx = b.x - (dx / len) * pull;
+          const by = b.y - (dy / len) * pull;
+          const bend = k === 0 ? 0.35 : -0.35;
+          const mx = (a.x + bx) / 2 - dy * bend;
+          const my = (a.y + by) / 2 + dx * bend;
+          const draw = Math.min(Math.max(t / 560, 0), 1);
+          const p = arrow.path;
+          p.setAttribute("d", `M ${a.x} ${a.y} Q ${mx} ${my} ${bx} ${by}`);
+          p.style.strokeDasharray = "1";
+          p.style.strokeDashoffset = String((1 - draw) ** 3);
+          if (draw > 0.9) p.setAttribute("marker-end", "url(#vl-head)");
+          else p.removeAttribute("marker-end");
+          p.style.opacity = String(t <= 0 ? 0 : age > 2800 ? 1 - (age - 2800) / 600 : 1);
+        });
+      }
+      this.dirty = true;
+    }
+    // mirrored twist
+    const t = this.twin;
+    if (t && t.a < n && t.b < n && !this.flat) {
+      const angle = this.engine.twist_angle();
+      const text = `${angle.toFixed(0)}°`;
+      if (this.readDef?.text !== text) {
+        this.readDef = { text, cls: "tag tag-read", bond: [t.a, t.b], lift: 34 };
+        this.tagsStale = true;
+      }
+      const a = this.pos(t.a);
+      const b = this.pos(t.b);
+      this.hoop.position.copy(a).add(b).multiplyScalar(0.5);
+      this.hoop.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), b.sub(a).normalize());
+      if (!this.hoop.visible) this.hoop.visible = true;
+    }
+  }
+
   // ------------------------------------------------------------------ tags
 
   private buildFlatTags() {
@@ -1660,7 +1973,7 @@ export class ValenceScene {
   private placeTags() {
     if (this.tagsStale) {
       this.tagsStale = false;
-      const defs: TagDef[] = this.latticeOn ? [] : this.flat ? this.flatDefs : [...this.stereoDefs];
+      const defs: TagDef[] = this.latticeOn ? [] : this.flat ? this.flatDefs : [...this.labelDefs, ...this.stereoDefs];
       if (this.readDef && !this.latticeOn) defs.push(this.readDef);
       while (this.tags.length < defs.length) {
         const el = document.createElement("span");
@@ -1821,6 +2134,12 @@ export class ValenceScene {
       angle: (a: number, b: number, c: number) => e.measure_angle(a, b, c),
       dihedral: (a: number, b: number, c: number, d: number) => e.measure_dihedral(a, b, c, d),
       summary: () => JSON.parse(e.summary()),
+      /** Atom positions, flattened xyz. */
+      positions: () => (this.views.refresh(), Array.from(this.views.positions)),
+      view: () => this.view,
+      selected: () => this.selAtom,
+      latticeOn: () => this.latticeOn,
+      pose: () => this.cameraPose(),
       /** Client coordinates of an atom's centre. */
       project: (i: number) => {
         if (this.views.refresh()) this.rebind();

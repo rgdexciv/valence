@@ -4,11 +4,17 @@
 
 import { create } from "zustand";
 import { type Armed, type Selection, type SceneListener, type Tool, ValenceScene, type ViewMode } from "@/canvas/scene";
+import { type CamPose, type CustomDef, DEFAULT_STAGE, ELEMENT_ARG, OPS, type Snapshot, type StageSettings } from "@/remote/protocol";
 import { type AtomInfo, type BondInfo, type ElementInfo, Engine, type Summary, loadKernel, message, register_element } from "@/wasm/engine";
-import { type LabPayload, broadcast, decodeLab, inRoom, labFromLocation, labLink } from "./lab";
 import { type CustomElement, type LibraryItem, type Title, addToLibrary, listLibrary, loadCustomElements, loadWorkspace, removeFromLibrary, saveCustomElements, saveWorkspace } from "./persist";
 
-export type Panel = null | "atlas" | "table" | "lattice" | "lab" | "custom" | "orbital";
+export type Panel = null | "atlas" | "table" | "lattice" | "present" | "custom" | "orbital";
+
+/**
+ * "solo": the workbench (it may also be steering a stage).
+ * "stage": the big screen, a clean view that only mirrors what a controller sends.
+ */
+export type Role = "solo" | "stage";
 
 export interface LatticeState {
   kind: string;
@@ -64,7 +70,13 @@ interface State {
   elements: ElementInfo[];
   custom: CustomElement[];
   library: LibraryItem[];
-  lab: { task: string; hasReference: boolean; rmsd: number; dE: number; from: string; peers: number; submissions: LabPayload[]; incoming: LabPayload | null };
+  /** A frozen shape drawn as a ghost, and how far the live one has moved from it. */
+  compare: { on: boolean; rmsd: number; dE: number };
+  role: Role;
+  /** Big-screen settings: edited on the controller, applied on the stage. */
+  stage: StageSettings;
+  /** Stage only: what just happened (a mechanism step, a ring flip), shown for a moment. */
+  narration: { id: number; text: string } | null;
 }
 
 export const useWorkspace = create<State>(() => ({
@@ -97,7 +109,10 @@ export const useWorkspace = create<State>(() => ({
   elements: [],
   custom: [],
   library: [],
-  lab: { task: "", hasReference: false, rmsd: -1, dE: 0, from: "", peers: 0, submissions: [], incoming: null },
+  compare: { on: false, rmsd: -1, dE: 0 },
+  role: "solo",
+  stage: DEFAULT_STAGE,
+  narration: null,
 }));
 
 const set = useWorkspace.setState;
@@ -109,6 +124,54 @@ let noticeId = 0;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const getScene = () => scene;
+
+// ---------------------------------------------------------------- mirroring
+//
+// While the workbench steers a stage, its engine is wrapped: every editing call listed in OPS
+// is passed to the mirror after it succeeds, and the stage repeats it on its own engine.
+// Interface changes that are not engine calls (view, orbitals, selection) go as actions.
+
+export interface Mirror {
+  op(m: string, a: unknown[]): void;
+  act(k: string, d?: Record<string, unknown>): void;
+  /** The model came to rest (or went flat): the stage snaps to these exact positions. */
+  rest(): void;
+  camera(p: CamPose): void;
+}
+
+let mirror: Mirror | null = null;
+
+export function setMirror(m: Mirror | null) {
+  mirror = m;
+  scene?.reportCamera(m !== null);
+}
+
+const act = (k: string, d?: Record<string, unknown>) => mirror?.act(k, d);
+
+function recording(engine: Engine): Engine {
+  const cache = new Map<PropertyKey, unknown>();
+  return new Proxy(engine, {
+    get(target, prop) {
+      const v = Reflect.get(target, prop, target) as unknown;
+      if (typeof v !== "function") return v;
+      let f = cache.get(prop);
+      if (!f) {
+        const name = String(prop);
+        const fn = v as (...a: unknown[]) => unknown;
+        f = Object.hasOwn(OPS, name)
+          ? (...args: unknown[]) => {
+              const r = fn.apply(target, args);
+              // a refused unfold changes nothing, so there is nothing to repeat
+              if (mirror && (name !== "unfold_begin" || r)) mirror.op(name, args);
+              return r;
+            }
+          : fn.bind(target);
+        cache.set(prop, f);
+      }
+      return f;
+    },
+  });
+}
 
 export function notify(text: string, kind: "info" | "error" = "info") {
   const id = ++noticeId;
@@ -153,13 +216,13 @@ export function refresh(atRest = false) {
     const stereo = [...(summary.stereo ?? []), ...(summary.ez ?? [])].map((x) => x.label).join("");
     title = title.stereo === undefined || title.stereo === stereo ? { ...title, stereo } : null;
   }
-  const lab = get().lab;
-  let nextLab = lab;
-  if (lab.hasReference && !summary.flat) {
+  const compare = get().compare;
+  let nextCompare = compare;
+  if (compare.on && !summary.flat) {
     const [rmsd, dE] = Array.from(e.compare_reference());
     scene.sync();
     scene.updateGhost();
-    nextLab = { ...lab, rmsd, dE };
+    nextCompare = { ...compare, rmsd, dE };
   }
   set({
     summary,
@@ -168,7 +231,7 @@ export function refresh(atRest = false) {
     pointGroup,
     flat: summary.flat,
     live: { energy: summary.energy ?? 0, settled: summary.settled },
-    lab: nextLab,
+    compare: nextCompare,
   });
   refreshSelection();
 }
@@ -191,6 +254,8 @@ function refreshSelection() {
 }
 
 function scheduleSave() {
+  // the stage shows someone else's molecule: it must not overwrite this computer's work
+  if (get().role === "stage") return;
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     if (!scene) return;
@@ -208,14 +273,23 @@ const listener: SceneListener = {
   selection: (selection) => {
     set({ selection });
     refreshSelection();
+    act("select", { atom: selection.atom, bond: selection.bond });
   },
-  mode: (flat) => set(flat ? { flat, view: "sticks", twist: null } : { flat }),
+  mode: (flat) => {
+    set(flat ? { flat, view: "sticks", twist: null } : { flat });
+    // after an unfold the grid layout came from this device's 3D shape: send it exactly
+    if (flat) mirror?.rest();
+  },
   settled: () => {
     refresh(true);
     scheduleSave();
+    mirror?.rest();
   },
-  notice: (text, kind) => notify(text, kind),
+  notice: (text, kind) => {
+    if (get().role !== "stage") notify(text, kind);
+  },
   twist: (twist) => set({ twist }),
+  camera: (pose) => mirror?.camera(pose),
 };
 
 // ---------------------------------------------------------------- boot
@@ -230,19 +304,13 @@ let bootGen = 0;
  */
 export async function boot(container: HTMLElement, tagLayer: HTMLElement, overlay: SVGSVGElement): Promise<() => void> {
   const gen = ++bootGen;
+  const stage = get().role === "stage";
   const memory = await loadKernel();
-  const custom = await loadCustomElements();
-  const library = await listLibrary();
-  const saved = await loadWorkspace();
-  const code = labFromLocation();
-  let labPayload: LabPayload | null = null;
-  if (code) {
-    try {
-      labPayload = await decodeLab(code);
-    } catch (e) {
-      notify(message(e), "error");
-    }
-  }
+  // the stage starts clean: its element registry must match the controller's, not this
+  // computer's own custom elements
+  const custom = stage ? [] : await loadCustomElements();
+  const library = stage ? [] : await listLibrary();
+  const saved = stage ? undefined : await loadWorkspace();
   if (gen !== bootGen) return () => {};
 
   for (const c of custom) {
@@ -252,15 +320,19 @@ export async function boot(container: HTMLElement, tagLayer: HTMLElement, overla
       // a stale entry must not stop the app from starting
     }
   }
-  const engine = new Engine();
+  const raw = new Engine();
+  const engine = stage ? raw : recording(raw);
   const mine = new ValenceScene(container, tagLayer, overlay, engine, memory, listener);
   scene = mine;
   const s = get();
   mine.setArmed(s.armed);
+  if (stage) mine.setPassive(true);
+  mine.reportCamera(mirror !== null);
   set({ elements: mine.elements, custom, library });
+  stageZ.clear();
 
-  let restored = labPayload ? applyLab(labPayload) : false;
-  if (!restored && saved?.data) {
+  let restored = false;
+  if (saved?.data) {
     restored =
       guard(() => {
         if (saved.flat) engine.load_smiles(saved.data, false);
@@ -304,7 +376,7 @@ export async function boot(container: HTMLElement, tagLayer: HTMLElement, overla
       scene = null;
       set({ ready: false });
     }
-    engine.free();
+    raw.free();
   };
 }
 
@@ -336,6 +408,7 @@ export function setView(view: ViewMode) {
   }
   set({ view, panel: get().panel === "orbital" ? null : get().panel });
   scene.setView(view);
+  act("view", { v: view });
 }
 
 export function setPanel(panel: Panel) {
@@ -345,6 +418,7 @@ export function setPanel(panel: Panel) {
 export function toggleDipole() {
   const showDipole = !get().showDipole;
   set({ showDipole });
+  act("dipole", { on: showDipole });
   if (scene) {
     scene.engine.summary();
     scene.sync();
@@ -365,7 +439,7 @@ export function loadSmiles(smiles: string, fold = true, title: Title | null = nu
     return true;
   });
   if (!ok) return false;
-  set({ title });
+  setTitle(title);
   clearReferenceState();
   scene.select(-1, null);
   scene.touch(false);
@@ -384,7 +458,7 @@ export function loadMolfile(text: string): boolean {
   leaveLattice();
   const model = guard(() => scene!.engine.load_molfile(text));
   if (model === undefined) return false;
-  set({ title: null });
+  setTitle(null);
   clearReferenceState();
   scene.select(-1, null);
   scene.touch(false);
@@ -420,6 +494,33 @@ export function unfold() {
 
 export function frame() {
   scene?.frame(true);
+  act("frame");
+}
+
+function setTitle(title: Title | null) {
+  set({ title });
+  act("title", { title });
+}
+
+/** Load a lossless workspace text (a lesson slide, or a snapshot). */
+export function loadState(text: string, title: Title | null = null): boolean {
+  if (!scene) return false;
+  leaveLattice();
+  const ok = guard(() => {
+    scene!.engine.import_state(text);
+    return true;
+  });
+  if (!ok) return false;
+  setTitle(title);
+  set({ compare: { on: false, rmsd: -1, dE: 0 } });
+  scene.updateGhost();
+  scene.select(-1, null);
+  scene.touch(false);
+  scene.frame(false);
+  refresh();
+  scheduleSave();
+  setTool(scene.engine.is_flat() ? "build" : "select");
+  return true;
 }
 
 // ---------------------------------------------------------------- edits
@@ -450,7 +551,11 @@ export function deleteSelection() {
 
 export function ringFlip(atom: number) {
   if (!scene) return;
-  if (guard(() => scene!.engine.ring_flip(atom)) !== undefined) notify("Flipping the ring: axial and equatorial positions trade places.");
+  const ok = guard(() => {
+    scene!.engine.ring_flip(atom);
+    return true;
+  });
+  if (ok) notify("Flipping the ring: axial and equatorial positions trade places.");
   scene.touch(false);
 }
 
@@ -460,7 +565,7 @@ export function dropOnCanvas(x: number, y: number, armed: Armed) {
 
 // ---------------------------------------------------------------- orbitals
 
-export function showOrbital(patch: Partial<OrbitalState>) {
+export function showOrbital(patch: Partial<OrbitalState>, forceAtom?: number) {
   if (!scene) return;
   const e = scene.engine;
   if (e.is_flat()) {
@@ -484,6 +589,8 @@ export function showOrbital(patch: Partial<OrbitalState>) {
       let atom = sel ?? -1;
       if (atom < 0) for (let i = 0; i < views.atoms && atom < 0; i++) if (views.elements[i] !== 1) atom = i;
       if (atom < 0) atom = 0;
+      if (forceAtom !== undefined) atom = forceAtom;
+      orbitalAtom = atom;
       o.l = Math.min(o.l, o.n - 1);
       o.m = Math.max(-o.l, Math.min(o.l, o.m));
       const r = JSON.parse(e.field_atomic(atom, o.n, o.l, o.m, 52)) as { label: string; zeff: number; sym: string };
@@ -500,8 +607,12 @@ export function showOrbital(patch: Partial<OrbitalState>) {
   scene.sync();
   scene.showOrbital();
   scene.setView("orbital");
-  set({ orbital: o, view: "orbital", panel: "orbital" });
+  set({ orbital: o, view: "orbital", panel: get().role === "stage" ? null : "orbital" });
+  act("orbital", { kind: o.kind, n: o.n, l: o.l, m: o.m, offset: o.offset, atom: o.kind === "atomic" ? orbitalAtom : null });
 }
+
+/** The atom whose atomic orbitals are on show. */
+let orbitalAtom: number | null = null;
 
 // ---------------------------------------------------------------- lattices
 
@@ -509,6 +620,7 @@ function leaveLattice() {
   if (get().latticeOn) {
     scene?.showLattice(false);
     set({ latticeOn: false });
+    act("lattice", { patch: null });
   }
 }
 
@@ -519,6 +631,7 @@ export function setLattice(patch: Partial<LatticeState> | null) {
     set({ panel: null });
     return;
   }
+  act("lattice", { patch });
   const l = { ...get().lattice, ...patch };
   const grow = patch.n !== undefined || !get().latticeOn || patch.kind !== undefined;
   const ok = guard(() => {
@@ -546,6 +659,7 @@ export function defineElement(c: CustomElement): boolean {
   scene.loadElements();
   set({ custom, elements: scene.elements });
   const z = scene.elements.find((e) => e.custom && e.sym === c.symbol)?.z;
+  if (z !== undefined) act("element", { def: { ...c, z } });
   if (z !== undefined) setArmed({ kind: "element", z });
   notify(`${c.name} (${c.symbol}) is ready on the dock.`);
   return true;
@@ -585,117 +699,324 @@ export function downloadMol() {
   URL.revokeObjectURL(url);
 }
 
-// ---------------------------------------------------------------- lab
+// ---------------------------------------------------------------- compare
+
+/** The frozen shape as MOL text, so a stage that joins later can draw the same ghost. */
+let referenceMol: string | null = null;
 
 function clearReferenceState() {
   if (!scene) return;
   scene.engine.clear_reference();
+  referenceMol = null;
   scene.sync();
   scene.updateGhost();
-  set({ lab: { ...get().lab, hasReference: false, rmsd: -1, dE: 0 } });
+  set({ compare: { on: false, rmsd: -1, dE: 0 } });
 }
 
 export function freezeReference() {
   if (!scene) return;
   if (scene.engine.is_flat()) {
-    notify("Fold into 3D before freezing a reference.");
+    notify("Fold into 3D before freezing a shape to compare against.");
     return;
   }
   scene.engine.set_reference();
+  referenceMol = scene.engine.molfile();
   scene.sync();
   scene.updateGhost();
-  set({ lab: { ...get().lab, hasReference: true, rmsd: 0, dE: 0 } });
-  notify("Reference frozen. Changes are now measured against it.");
+  set({ compare: { on: true, rmsd: 0, dE: 0 } });
+  notify("Shape frozen. The ghost shows it; changes are measured against it.");
 }
 
 export function clearReference() {
   clearReferenceState();
 }
 
-export function setLabField(patch: Partial<State["lab"]>) {
-  set({ lab: { ...get().lab, ...patch } });
+// ---------------------------------------------------------------- controller side
+
+/** Everything a stage needs to show exactly what this workbench shows. */
+export function buildSnapshot(nonce: string): Snapshot | null {
+  if (!scene) return null;
+  const s = get();
+  const e = scene.engine;
+  const custom: CustomDef[] = [];
+  for (const el of scene.elements) {
+    if (!el.custom) continue;
+    const c = s.custom.find((x) => x.symbol === el.sym);
+    if (c) custom.push({ ...c, z: el.z });
+  }
+  return {
+    nonce,
+    state: e.export_state(),
+    custom,
+    title: s.title,
+    view: s.view,
+    dipole: s.showDipole,
+    lattice: { on: s.latticeOn, kind: s.lattice.kind, elA: s.lattice.elA, elB: s.lattice.elB, a: s.lattice.a, n: s.lattice.n },
+    orbital: s.view === "orbital" ? { kind: s.orbital.kind, n: s.orbital.n, l: s.orbital.l, m: s.orbital.m, offset: s.orbital.offset, atom: s.orbital.kind === "atomic" ? orbitalAtom : null } : null,
+    selection: s.selection,
+    reference: s.compare.on ? referenceMol : null,
+    stage: s.stage,
+    cam: scene.cameraPose(),
+  };
 }
 
-function payload(withReference: boolean): LabPayload | null {
-  if (!scene || scene.engine.is_flat() || scene.engine.atom_count() === 0) return null;
-  const lab = get().lab;
-  const p: LabPayload = { v: 1, task: lab.task, mol: scene.engine.molfile(), energy: scene.engine.energy() };
-  if (lab.from) p.from = lab.from;
-  if (withReference && referenceMol) p.ref = referenceMol;
-  return p;
+/** Exact positions for the stage to snap to, with a fingerprint of the atoms they belong to. */
+export function restingPositions(): { xyz: Float32Array; sig: number } | null {
+  if (!scene) return null;
+  scene.sync();
+  const v = scene.views;
+  return { xyz: new Float32Array(v.positions), sig: signature(v.elements) };
 }
 
-let referenceMol: string | null = null;
+function signature(elements: Uint16Array): number {
+  let h = elements.length;
+  for (let i = 0; i < elements.length; i++) h = (Math.imul(h, 31) + elements[i]) | 0;
+  return h;
+}
 
-/** Instructor: freeze the current state and produce a link (and broadcast it when in a room). */
-export async function shareLab(): Promise<string | null> {
-  const p = payload(false);
-  if (!p) {
-    notify("Fold a molecule into 3D first.");
+export function setStage(patch: Partial<StageSettings>) {
+  const stage = { ...get().stage, ...patch };
+  set({ stage });
+  act("stage", { patch });
+}
+
+// ---------------------------------------------------------------- stage side
+
+/** Controller element number to this engine's, for custom elements registered in another order. */
+const stageZ = new Map<number, number>();
+let narrationId = 0;
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+/** Positions that arrived while this stage was still animating; applied when it can. */
+let pendingRest: { xyz: Float32Array; sig: number; at: number } | null = null;
+
+function narrate(text: string) {
+  if (!text) return;
+  set({ narration: { id: ++narrationId, text } });
+}
+
+function refreshSoon() {
+  if (refreshTimer) return;
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    refresh();
+  }, 90);
+}
+
+function registerCustom(c: CustomDef): number | null {
+  try {
+    const z = register_element(c.symbol, c.name, c.mass, c.en, c.valence, c.lonePairs, c.rcov, c.rvdw, c.color, c.metal);
+    stageZ.set(c.z, z);
+    return z;
+  } catch {
     return null;
   }
-  referenceMol = p.mol;
-  freezeReference();
-  if (inRoom()) await broadcast("state", p);
-  return labLink(p);
 }
 
-/** Student: package the current geometry (with the frozen reference) to send back. */
-export async function submitLab(): Promise<string | null> {
-  const p = payload(true);
-  if (!p) return null;
-  if (inRoom()) await broadcast("submission", p);
-  return labLink(p);
-}
+const REPLACING = new Set(["clear", "load_smiles", "load_molfile", "import_state"]);
 
-/** Load a lab payload: the molecule to work on, measured against its frozen reference. */
-function applyLab(p: LabPayload): boolean {
-  if (!scene) return false;
-  const e = scene.engine;
-  leaveLattice();
-  const ok = guard(() => {
-    // work on the sender's geometry, measured against the frozen reference (for a fresh
-    // task the starting geometry is its own reference)
-    e.load_molfile(p.mol);
-    e.set_reference_molfile(p.ref ?? p.mol);
-    return true;
-  });
-  if (!ok) {
-    // the molecule may have loaded before its reference was refused: show what is there
-    scene.touch();
-    return false;
+/** Repeat one of the controller's engine calls. Throws when the stage cannot follow. */
+export function stageOp(m: string, a: unknown[]) {
+  if (!scene) return;
+  const e = scene.engine as unknown as Record<string, (...x: unknown[]) => unknown>;
+  const args = [...a];
+  const zi = ELEMENT_ARG[m];
+  if (zi !== undefined) args[zi] = stageZ.get(args[zi] as number) ?? args[zi];
+  if (m === "fold") {
+    leaveLattice();
+    scene.fold();
+    return;
   }
-  referenceMol = p.ref ?? p.mol;
+  if (m === "unfold_begin") {
+    scene.unfold();
+    return;
+  }
+  if (REPLACING.has(m)) {
+    leaveLattice();
+    scene.select(-1, null);
+  }
+  const r = m === "curly_arrow" ? scene.flashMechanism(args[0] as number, args[1] as number, () => e[m](...args)) : e[m](...args);
+  if (REPLACING.has(m)) {
+    if (get().compare.on) set({ compare: { on: false, rmsd: -1, dE: 0 } });
+    scene.updateGhost();
+    scene.touch(false);
+    scene.frame(false);
+    refresh();
+    return;
+  }
+  switch (m) {
+    case "curly_arrow":
+      if (get().stage.narrate && typeof r === "string") narrate(r);
+      break;
+    case "ring_flip":
+      if (get().stage.narrate) narrate("Ring flip: axial and equatorial positions trade places.");
+      break;
+    case "twist_begin":
+      scene.mirrorTwist(args[0] as number, args[1] as number);
+      break;
+    case "twist_end":
+      scene.mirrorTwist(-1, -1);
+      break;
+    case "set_reference":
+    case "set_reference_molfile":
+      scene.sync();
+      scene.updateGhost();
+      set({ compare: { on: true, rmsd: 0, dE: 0 } });
+      break;
+    case "clear_reference":
+      scene.sync();
+      scene.updateGhost();
+      set({ compare: { on: false, rmsd: -1, dE: 0 } });
+      break;
+  }
+  // drags and twists stream many calls a second: the scene follows the buffers directly and
+  // the readouts catch up a moment later
+  const busy = m === "drag_to" || m === "twist_set";
+  scene.touch(false);
+  if (!busy) refreshSoon();
+}
+
+export function stageAct(k: string, d: Record<string, unknown>) {
+  if (!scene) return;
+  switch (k) {
+    case "view":
+      setView(d.v as ViewMode);
+      break;
+    case "dipole":
+      if (get().showDipole !== d.on) toggleDipole();
+      break;
+    case "orbital": {
+      const atom = typeof d.atom === "number" ? d.atom : undefined;
+      showOrbital({ kind: d.kind as "atomic" | "mo", n: d.n as number, l: d.l as number, m: d.m as number, offset: d.offset as number }, atom);
+      break;
+    }
+    case "lattice":
+      if (d.patch === null) setLattice(null);
+      else {
+        const p = { ...(d.patch as Partial<LatticeState>) };
+        if (p.elA !== undefined) p.elA = stageZ.get(p.elA) ?? p.elA;
+        if (p.elB !== undefined) p.elB = stageZ.get(p.elB) ?? p.elB;
+        setLattice(p);
+      }
+      break;
+    case "frame":
+      scene.follow(null);
+      scene.frame(true);
+      break;
+    case "select": {
+      const n = scene.engine.atom_count();
+      const atom = typeof d.atom === "number" && d.atom < n ? d.atom : -1;
+      const bond = Array.isArray(d.bond) && d.bond[0] < n && d.bond[1] < n ? (d.bond as [number, number]) : null;
+      scene.select(atom, bond);
+      break;
+    }
+    case "title":
+      set({ title: (d.title as Title | null) ?? null });
+      break;
+    case "stage":
+      applyStage({ ...get().stage, ...(d.patch as Partial<StageSettings>) });
+      break;
+    case "element": {
+      const z = registerCustom(d.def as CustomDef);
+      if (z !== null) {
+        scene.loadElements();
+        set({ elements: scene.elements });
+      }
+      break;
+    }
+  }
+}
+
+/** Apply stage settings to this screen (stage side). */
+export function applyStage(stage: StageSettings) {
+  set({ stage });
+  if (!scene) return;
+  scene.setTurntable(stage.camera === "turntable", stage.spin);
+  // frame the molecule in the space the overlays leave free
+  scene.setInsets(stage.title ? 0.16 : 0.07, stage.captionOn && stage.caption.trim() ? 0.25 : stage.readout ? 0.15 : 0.07, stage.details ? 0.1 : 0.05);
+  if (stage.camera !== "follow") scene.follow(null);
+  scene.setLabels(stage.labels);
+  scene.setBeacon(stage.spotlight);
+}
+
+/** Replace everything on the stage with the controller's snapshot. */
+export function stageSnapshot(snap: Snapshot) {
+  if (!scene) return;
+  const e = scene.engine;
+  let customChanged = false;
+  for (const c of snap.custom) if (registerCustom(c) !== null) customChanged = true;
+  if (customChanged) {
+    scene.loadElements();
+    set({ elements: scene.elements });
+  }
+  leaveLattice();
   scene.select(-1, null);
+  e.import_state(snap.state);
+  set({ title: snap.title, compare: { on: false, rmsd: -1, dE: 0 } });
+  if (snap.reference) {
+    try {
+      e.set_reference_molfile(snap.reference);
+      set({ compare: { on: true, rmsd: 0, dE: 0 } });
+    } catch {
+      // a reference that no longer matches the molecule is simply not drawn
+    }
+  }
+  scene.sync();
+  scene.updateGhost();
   scene.touch(false);
   scene.frame(false);
-  set({ lab: { ...get().lab, task: p.task, hasReference: true, rmsd: 0, dE: 0 }, panel: "lab" });
-  refresh();
-  if (p.from && p.ref) notify(`Submission from ${p.from}: overlaid on the reference.`);
-  return true;
-}
-
-/** Open a lab link (encoded) or a payload received over a live room. */
-export async function openLab(encoded: string | LabPayload): Promise<boolean> {
-  try {
-    return applyLab(typeof encoded === "string" ? await decodeLab(encoded) : encoded);
-  } catch (e) {
-    notify(message(e), "error");
-    return false;
+  pendingRest = null;
+  applyStage(snap.stage);
+  if (snap.lattice.on) {
+    const l = snap.lattice;
+    setLattice({ kind: l.kind, elA: stageZ.get(l.elA) ?? l.elA, elB: stageZ.get(l.elB) ?? l.elB, a: l.a, n: l.n });
+  } else if (snap.orbital) {
+    showOrbital({ kind: snap.orbital.kind, n: snap.orbital.n, l: snap.orbital.l, m: snap.orbital.m, offset: snap.orbital.offset }, snap.orbital.atom ?? undefined);
+  } else {
+    setView(snap.view);
   }
+  if (get().showDipole !== snap.dipole) toggleDipole();
+  const n = e.atom_count();
+  const sel = snap.selection;
+  scene.select(sel.atom !== null && sel.atom < n ? sel.atom : -1, sel.bond && sel.bond[0] < n && sel.bond[1] < n ? sel.bond : null);
+  if (snap.cam && snap.stage.camera === "follow") scene.follow(snap.cam);
+  refresh();
 }
 
-/** A molecule arrived over a live room. Hold it until the student chooses to load it. */
-export function receiveState(p: LabPayload) {
-  set({ lab: { ...get().lab, incoming: p }, panel: "lab" });
+/** Snap to the controller's resting positions, now or as soon as this stage stops animating. */
+export function stageRest(xyz: Float32Array, sig: number) {
+  pendingRest = { xyz, sig, at: Date.now() };
+  tryRest();
 }
 
-export function answerIncoming(load: boolean) {
-  const p = get().lab.incoming;
-  set({ lab: { ...get().lab, incoming: null } });
-  if (load && p) applyLab(p);
+/** Called on a timer by the stage session. */
+export function tryRest() {
+  const p = pendingRest;
+  if (!p || !scene) return;
+  scene.sync();
+  const v = scene.views;
+  if (v.atoms * 3 !== p.xyz.length || signature(v.elements) !== p.sig) {
+    // a different molecule by now: a later correction will match
+    pendingRest = null;
+    return;
+  }
+  // let this screen finish its own fold or relaxation first, so the snap is a nudge, not a jump
+  if (scene.busyAnimating()) return;
+  if (!scene.engine.settled() && Date.now() - p.at < 3000) return;
+  pendingRest = null;
+  try {
+    scene.engine.set_positions(p.xyz);
+  } catch {
+    return;
+  }
+  scene.touch(false);
+  refreshSoon();
 }
 
-export function receiveSubmission(p: LabPayload) {
-  set({ lab: { ...get().lab, submissions: [...get().lab.submissions.slice(-19), p] } });
+export function stageFollow(pose: CamPose) {
+  if (get().stage.camera === "follow") scene?.follow(pose);
+}
+
+/** The stage keeps the controller's stage settings even before a molecule arrives. */
+export function setRole(role: Role) {
+  set({ role });
 }

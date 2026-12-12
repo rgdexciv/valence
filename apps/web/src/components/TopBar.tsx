@@ -26,9 +26,9 @@ export function TopBar() {
           <Icon.lattice />
           <span className="max-md:hidden">Lattice</span>
         </button>
-        <button className="ctl" data-on={panel === "lab"} onClick={() => setPanel("lab")} aria-label="Lab" data-testid="open-lab">
-          <Icon.lab />
-          <span className="max-md:hidden">Lab</span>
+        <button className="ctl" data-on={panel === "present"} onClick={() => setPanel("present")} aria-label="Present" data-testid="open-present">
+          <Icon.screen />
+          <span className="max-md:hidden">Present</span>
         </button>
         <span className="mx-1.5 h-5 w-px bg-line-strong max-sm:hidden" />
         <button className="ctl !px-2 max-sm:hidden" onClick={newSketch} aria-label="New sketch" title="New sketch">

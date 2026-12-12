@@ -155,6 +155,17 @@ impl Engine {
     pub fn is_flat(&self) -> bool {
         self.ws.flat
     }
+    /// Lossless workspace text, for mirroring onto another device.
+    pub fn export_state(&self) -> String {
+        self.ws.export_state()
+    }
+    pub fn import_state(&mut self, text: &str) -> Result<(), JsError> {
+        js(self.ws.import_state(text))
+    }
+    /// Overwrite atom positions (3n floats) keeping the topology.
+    pub fn set_positions(&mut self, xyz: &[f32]) -> Result<(), JsError> {
+        js(self.ws.set_positions(xyz))
+    }
 
     // ---- live mechanics ----------------------------------------------------------------
     /// Advance the force-field relaxation by up to `n` gradient steps; returns the energy.

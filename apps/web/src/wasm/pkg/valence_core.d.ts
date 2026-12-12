@@ -37,6 +37,10 @@ export class Engine {
      */
     elements_ptr(): number;
     energy(): number;
+    /**
+     * Lossless workspace text, for mirroring onto another device.
+     */
+    export_state(): string;
     field_atomic(atom: number, n: number, l: number, m: number, dim: number): string;
     field_density(dim: number): void;
     field_mo(offset: number, dim: number): string;
@@ -59,6 +63,7 @@ export class Engine {
      * Zero-copy view of the scalar field (see `grid_ptr`).
      */
     grid_view(): Float32Array;
+    import_state(text: string): void;
     is_flat(): boolean;
     lattice_bond_count(): number;
     lattice_bonds_ptr(): number;
@@ -100,6 +105,10 @@ export class Engine {
     set_charge(i: number, q: number): void;
     set_element(i: number, el: number): void;
     set_isotope(i: number, mass_number: number): void;
+    /**
+     * Overwrite atom positions (3n floats) keeping the topology.
+     */
+    set_positions(xyz: Float32Array | number[]): void;
     set_reference(): void;
     /**
      * Use a MOL file of the same molecule as the comparison reference.
@@ -195,6 +204,7 @@ export interface InitOutput {
     readonly engine_drag_to: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly engine_elements_ptr: (a: number) => number;
     readonly engine_energy: (a: number) => number;
+    readonly engine_export_state: (a: number) => [number, number];
     readonly engine_field_atomic: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly engine_field_density: (a: number, b: number) => void;
     readonly engine_field_mo: (a: number, b: number, c: number) => [number, number, number, number];
@@ -205,6 +215,7 @@ export interface InitOutput {
     readonly engine_grid_dim: (a: number) => number;
     readonly engine_grid_ptr: (a: number) => number;
     readonly engine_grid_view: (a: number) => any;
+    readonly engine_import_state: (a: number, b: number, c: number) => [number, number];
     readonly engine_is_flat: (a: number) => number;
     readonly engine_lattice_bond_count: (a: number) => number;
     readonly engine_lattice_bonds_ptr: (a: number) => number;
@@ -229,6 +240,7 @@ export interface InitOutput {
     readonly engine_set_charge: (a: number, b: number, c: number) => void;
     readonly engine_set_element: (a: number, b: number, c: number) => [number, number];
     readonly engine_set_isotope: (a: number, b: number, c: number) => void;
+    readonly engine_set_positions: (a: number, b: number, c: number) => [number, number];
     readonly engine_set_reference: (a: number) => void;
     readonly engine_set_reference_molfile: (a: number, b: number, c: number) => [number, number];
     readonly engine_settle: (a: number, b: number) => number;

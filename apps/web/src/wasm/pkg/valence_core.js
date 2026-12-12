@@ -182,6 +182,22 @@ export class Engine {
         return ret;
     }
     /**
+     * Lossless workspace text, for mirroring onto another device.
+     * @returns {string}
+     */
+    export_state() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.engine_export_state(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
      * @param {number} atom
      * @param {number} n
      * @param {number} l
@@ -286,6 +302,17 @@ export class Engine {
     grid_view() {
         const ret = wasm.engine_grid_view(this.__wbg_ptr);
         return ret;
+    }
+    /**
+     * @param {string} text
+     */
+    import_state(text) {
+        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.engine_import_state(this.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
     }
     /**
      * @returns {boolean}
@@ -531,6 +558,18 @@ export class Engine {
      */
     set_isotope(i, mass_number) {
         wasm.engine_set_isotope(this.__wbg_ptr, i, mass_number);
+    }
+    /**
+     * Overwrite atom positions (3n floats) keeping the topology.
+     * @param {Float32Array | number[]} xyz
+     */
+    set_positions(xyz) {
+        const ptr0 = passArrayF32ToWasm0(xyz, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.engine_set_positions(this.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
     }
     set_reference() {
         wasm.engine_set_reference(this.__wbg_ptr);
@@ -964,6 +1003,13 @@ function getUint8ArrayMemory0() {
         cachedUint8ArrayMemory0 = new Uint8Array(wasm.memory.buffer);
     }
     return cachedUint8ArrayMemory0;
+}
+
+function passArrayF32ToWasm0(arg, malloc) {
+    const ptr = malloc(arg.length * 4, 4) >>> 0;
+    getFloat32ArrayMemory0().set(arg, ptr / 4);
+    WASM_VECTOR_LEN = arg.length;
+    return ptr;
 }
 
 function passStringToWasm0(arg, malloc, realloc) {

@@ -6,14 +6,22 @@ import { deleteSelection, fold, frame, setPanel, setTool, unfold, useWorkspace }
 import { AtlasDrawer } from "./AtlasDrawer";
 import { Dock, ToolRail } from "./Dock";
 import { Inspector } from "./Inspector";
-import { CustomElementDialog, LabPanel, LatticePanel, OrbitalPanel, Toast } from "./Panels";
+import { CustomElementDialog, LatticePanel, OrbitalPanel, Toast } from "./Panels";
 import { PeriodicTable } from "./PeriodicTable";
 import { SmilesBar } from "./SmilesBar";
 import { TopBar } from "./TopBar";
 import { ViewBar } from "./ViewBar";
+import { PresentBar } from "./present/PresentBar";
+import { PresentPanel } from "./present/PresentPanel";
+import { startController } from "@/remote/controller";
 
 export default function Workbench() {
-  const lab = useWorkspace((s) => s.lab);
+  const ready = useWorkspace((s) => s.ready);
+
+  // a phone that scanned a stage's code arrives with #pair=…; a recent session resumes
+  useEffect(() => {
+    if (ready) startController();
+  }, [ready]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -74,12 +82,7 @@ export default function Workbench() {
         <LatticePanel />
         <div className="relative min-w-0 flex-1">
           <Viewport />
-          {lab.task && lab.hasReference && (
-            <p className="float absolute left-1/2 top-4 z-10 w-fit max-w-[min(560px,calc(100%-24px))] -translate-x-1/2 px-4 py-2 text-center">
-              <span className="font-bold">Task: </span>
-              {lab.task}
-            </p>
-          )}
+          <PresentBar />
           <OrbitalPanel />
           <ViewBar />
           <Toast />
@@ -87,7 +90,7 @@ export default function Workbench() {
         <Inspector />
         <PeriodicTable />
         <AtlasDrawer />
-        <LabPanel />
+        <PresentPanel />
         <CustomElementDialog />
       </div>
       <SmilesBar />

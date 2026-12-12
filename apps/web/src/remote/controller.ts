@@ -1,0 +1,310 @@
+// The controller's side of presenting: the workbench on a phone (or a laptop) steers a stage.
+//
+// Entry points:
+//   a pairing link from a stage's QR code   /#pair=<secret>
+//   a stage window opened from this browser  openLocalStage()
+//   a session saved earlier                  resumes on load
+//
+// Everything the workbench does to its engine is queued here and sent in small batches, so a
+// drag that changes the molecule sixty times a second costs a handful of messages.
+
+import { create } from "zustand";
+import { type Mirror, buildSnapshot, getScene, notify, restingPositions, setMirror, setStage, useWorkspace } from "@/store/workspace";
+import { floatsToText, fromBase64Url, randomBytes, toBase64Url } from "./bytes";
+import { deviceId, deviceName, keepAwake, readJson, writeJson } from "./device";
+import { type Carrier, type Envelope, Link } from "./link";
+import { type CamPose, DEFAULT_STAGE, type StageSettings, isNum, isObj, isStr, parseStagePatch } from "./protocol";
+
+export type PresentPhase = "off" | "pairing" | "connecting" | "live" | "lost";
+
+interface PresentState {
+  phase: PresentPhase;
+  carrier: Carrier;
+  brokers: number;
+  /** Round trip to the stage, ms. */
+  rtt: number | null;
+  /** Hold: the stage keeps showing what it has while the presenter prepares the next thing. */
+  hold: boolean;
+  local: boolean;
+  error: string | null;
+}
+
+export const usePresent = create<PresentState>(() => ({
+  phase: "off",
+  carrier: "none",
+  brokers: 0,
+  rtt: null,
+  hold: false,
+  local: false,
+  error: null,
+}));
+
+const set = usePresent.setState;
+const get = usePresent.getState;
+
+const SAVED = "valence-present-session";
+const SETTINGS = "valence-stage-settings";
+const RESUME_FOR = 4 * 3600 * 1000;
+
+type Item = ["o", string, unknown[]] | ["a", string, Record<string, unknown>] | ["p", string, number];
+
+interface Session {
+  link: Link;
+  secret: Uint8Array;
+  ready: boolean;
+  nonce: string | null;
+  lastPong: number;
+  timers: ReturnType<typeof setInterval>[];
+}
+
+let session: Session | null = null;
+let pairing: Link | null = null;
+let releaseWake: (() => void) | null = null;
+let outbox: Item[] = [];
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let camTimer: ReturnType<typeof setTimeout> | null = null;
+let camPending: CamPose | null = null;
+let camLast = 0;
+
+// ---------------------------------------------------------------- starting
+
+/** Called once the workbench is up: pair from the URL, or resume a recent session. */
+export function startController() {
+  const saved = readJson<Partial<StageSettings>>(SETTINGS);
+  if (saved) useWorkspace.setState({ stage: { ...DEFAULT_STAGE, ...parseStagePatch(saved), blank: false } });
+  const m = /(?:^#|&)pair=([A-Za-z0-9_-]{22,})/.exec(window.location.hash);
+  if (m) {
+    // the pairing key works once: take it out of the address bar and history
+    history.replaceState(null, "", window.location.pathname);
+    void pair(fromBase64Url(m[1]));
+    return;
+  }
+  const s = readJson<{ secret: string; at: number }>(SAVED);
+  if (s?.secret && Date.now() - s.at < RESUME_FOR) void connect(fromBase64Url(s.secret), "relay");
+}
+
+/** Pair with a stage from the secret in its QR code. */
+function secureEnough(): boolean {
+  if (window.isSecureContext && crypto.subtle) return true;
+  set({ phase: "off", error: "Presenting needs a secure page. Open Valence over https (the live site) and scan the stage's code again." });
+  return false;
+}
+
+async function pair(secret: Uint8Array) {
+  stopPresenting(false);
+  if (!secureEnough()) return;
+  set({ phase: "pairing", error: null, local: false });
+  const hello = { dev: deviceId(), name: deviceName() };
+  let welcomed = false;
+  const link = await Link.open(secret, "controller", "relay", {
+    message: (e) => {
+      if (e.t !== "welcome" || welcomed || !isObj(e.d) || !isStr(e.d.s, 64)) return;
+      welcomed = true;
+      clearInterval(retry);
+      clearTimeout(giveUp);
+      setTimeout(() => link.close(), 1500);
+      if (pairing === link) pairing = null;
+      void connect(fromBase64Url(e.d.s), "relay");
+    },
+    gap: () => {},
+    status: (st) => set({ carrier: st.carrier, brokers: st.brokers }),
+  });
+  pairing = link;
+  link.send("hello", hello);
+  const retry = setInterval(() => link.send("hello", hello), 1500);
+  const giveUp = setTimeout(() => {
+    clearInterval(retry);
+    if (welcomed || pairing !== link) return;
+    link.close();
+    pairing = null;
+    set({ phase: "off", error: "The stage did not answer. That QR code may already have been used: press P on the stage for a new one, then scan again." });
+  }, 20000);
+}
+
+/** Present in a second window of this browser (a laptop driving a projector, say). */
+export async function openLocalStage(): Promise<boolean> {
+  const secret = randomBytes(16);
+  const w = window.open(`/stage#local=${toBase64Url(secret)}`, "valence-stage", "popup,width=1280,height=720");
+  if (!w) {
+    notify("The browser blocked the stage window. Allow pop-ups for this site and try again.", "error");
+    return false;
+  }
+  await connect(secret, "local");
+  return true;
+}
+
+async function connect(secret: Uint8Array, mode: "relay" | "local") {
+  stopPresenting(false);
+  if (!secureEnough()) return;
+  set({ phase: "connecting", error: null, local: mode === "local", rtt: null });
+  if (mode === "relay") writeJson(SAVED, { secret: toBase64Url(secret), at: Date.now() });
+  const s: Session = { link: null as unknown as Link, secret, ready: false, nonce: null, lastPong: Date.now(), timers: [] };
+  session = s;
+  s.link = await Link.open(secret, "controller", mode, {
+    message: (e) => onMessage(s, e),
+    gap: () => {},
+    status: (st) => {
+      if (session === s) set({ carrier: st.carrier, brokers: st.brokers });
+    },
+  });
+  if (session !== s) {
+    s.link.close();
+    return;
+  }
+  const hello = () => s.link.send("hello", { dev: deviceId(), name: deviceName() });
+  hello();
+  s.timers.push(
+    setInterval(() => {
+      if (!s.ready) hello();
+    }, 1500),
+    setInterval(() => {
+      if (!s.ready) return;
+      s.link.send("ping", { ts: Date.now() }, true);
+      if (Date.now() - s.lastPong > 10000 && get().phase === "live") set({ phase: "lost" });
+    }, 2500),
+  );
+  releaseWake ??= keepAwake();
+}
+
+function onMessage(s: Session, e: Envelope) {
+  if (session !== s) return;
+  const d = e.d;
+  switch (e.t) {
+    case "ready":
+    case "resync":
+      if (!isObj(d) || !isStr(d.nonce, 64)) return;
+      s.nonce = d.nonce;
+      sendSnapshot(s);
+      if (!s.ready) {
+        s.ready = true;
+        s.lastPong = Date.now();
+        setMirror(mirror);
+        if (s.link.mode === "relay") writeJson(SAVED, { secret: toBase64Url(s.secret), at: Date.now() });
+      }
+      set({ phase: "live" });
+      break;
+    case "pong":
+      if (isObj(d) && isNum(d.ts, 0, 1e13)) {
+        s.lastPong = Date.now();
+        set({ rtt: Math.max(0, Date.now() - d.ts), ...(get().phase === "lost" ? { phase: "live" } : {}) });
+      }
+      break;
+    case "rtc":
+      void s.link.rtc(d);
+      break;
+    case "bye":
+      stopPresenting(false);
+      writeJson(SAVED, null);
+      notify("Another device took over the stage.");
+      break;
+  }
+}
+
+function sendSnapshot(s: Session) {
+  if (!s.nonce) return;
+  // a snapshot supersedes anything still queued
+  outbox = [];
+  const snap = buildSnapshot(s.nonce);
+  if (snap) s.link.send("snap", snap);
+}
+
+/** Stop presenting. `tell` lets the stage know so it can show its pairing code again. */
+export function stopPresenting(tell = true) {
+  const s = session;
+  session = null;
+  if (s) {
+    if (tell) s.link.send("bye");
+    s.timers.forEach(clearInterval);
+    const link = s.link;
+    // give the goodbye a moment to leave
+    setTimeout(() => link.close(), tell ? 600 : 0);
+  }
+  if (tell) writeJson(SAVED, null);
+  pairing?.close();
+  pairing = null;
+  setMirror(null);
+  releaseWake?.();
+  releaseWake = null;
+  outbox = [];
+  set({ phase: "off", carrier: "none", brokers: 0, rtt: null, hold: false });
+}
+
+// ---------------------------------------------------------------- the mirror
+
+const queue = (item: Item) => {
+  const s = session;
+  if (!s?.ready) return;
+  const last = outbox[outbox.length - 1];
+  // a drag or a twist only needs its latest position
+  if (last && last[0] === "o" && item[0] === "o" && last[1] === item[1]) {
+    if (item[1] === "twist_set" || (item[1] === "drag_to" && last[2][0] === item[2][0])) {
+      outbox[outbox.length - 1] = item;
+      return;
+    }
+  }
+  outbox.push(item);
+  if (!flushTimer) flushTimer = setTimeout(flush, get().carrier === "relay" ? 45 : 16);
+};
+
+function flush() {
+  flushTimer = null;
+  const s = session;
+  if (!s?.ready || outbox.length === 0) return;
+  s.link.send("batch", { items: outbox });
+  outbox = [];
+}
+
+const mirror: Mirror = {
+  op(m, a) {
+    if (!get().hold) queue(["o", m, a]);
+  },
+  act(k, d = {}) {
+    // stage settings (blank, captions) work during a hold too
+    if (get().hold && k !== "stage") return;
+    queue(["a", k, d]);
+  },
+  rest() {
+    if (get().hold) return;
+    const r = restingPositions();
+    if (r) queue(["p", floatsToText(r.xyz), r.sig]);
+  },
+  camera(pose) {
+    if (get().hold || useWorkspace.getState().stage.camera !== "follow") return;
+    camPending = pose;
+    const gap = get().carrier === "relay" ? 70 : 30;
+    const wait = Math.max(0, camLast + gap - Date.now());
+    if (camTimer) return;
+    camTimer = setTimeout(() => {
+      camTimer = null;
+      const p = camPending;
+      camPending = null;
+      if (!p || !session?.ready) return;
+      camLast = Date.now();
+      session.link.send("cam", p, true);
+    }, wait);
+  },
+};
+
+// ---------------------------------------------------------------- presenter controls
+
+export function setHold(hold: boolean) {
+  if (get().hold === hold) return;
+  set({ hold });
+  // back from a hold: the stage catches up in one step
+  if (!hold && session?.ready) sendSnapshot(session);
+}
+
+/** Change what the big screen shows, and remember it for next time. */
+export function updateStage(patch: Partial<StageSettings>) {
+  setStage(patch);
+  // switching to follow: the stage should take up this view straight away
+  if (patch.camera === "follow") {
+    const pose = getScene()?.cameraPose();
+    if (pose) mirror.camera(pose);
+  }
+  const { blank: _blank, ...keep } = useWorkspace.getState().stage;
+  void _blank;
+  writeJson(SETTINGS, keep);
+}
+
+export const presenting = () => get().phase !== "off";

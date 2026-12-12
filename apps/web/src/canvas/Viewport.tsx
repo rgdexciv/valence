@@ -11,8 +11,12 @@ const STARTERS: { name: string; smiles: string }[] = [
   { name: "Cisplatin", smiles: "[NH3][Pt]([NH3])(Cl)Cl" },
 ];
 
-/** The WebGL canvas plus the two overlays the scene draws into (labels and arrows). */
-export function Viewport() {
+/**
+ * The WebGL canvas plus the two overlays the scene draws into (labels and arrows).
+ * On the stage it is display only: no drop target, no hints, and the overlays follow the
+ * presenter's settings.
+ */
+export function Viewport({ stage = false }: { stage?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const tags = useRef<HTMLDivElement>(null);
   const overlay = useRef<SVGSVGElement>(null);
@@ -20,6 +24,8 @@ export function Viewport() {
   const ready = useWorkspace((s) => s.ready);
   const bootError = useWorkspace((s) => s.bootError);
   const empty = useWorkspace((s) => s.ready && !s.latticeOn && (s.summary?.atoms ?? 0) === 0);
+  const showScale = useWorkspace((s) => (stage ? s.stage.scale : true));
+  const stereo = useWorkspace((s) => (stage ? s.stage.stereo : true));
 
   useEffect(() => {
     let dispose: (() => void) | null = null;
@@ -55,6 +61,7 @@ export function Viewport() {
     <div
       className="absolute inset-0"
       onDragOver={(e) => {
+        if (stage) return;
         if (e.dataTransfer.types.includes("application/x-valence")) {
           e.preventDefault();
           e.dataTransfer.dropEffect = "copy";
@@ -62,6 +69,7 @@ export function Viewport() {
         }
       }}
       onDrop={(e) => {
+        if (stage) return;
         const armed = armedFrom(e);
         if (armed) {
           e.preventDefault();
@@ -71,9 +79,9 @@ export function Viewport() {
     >
       <div ref={host} className="absolute inset-0" data-testid="canvas" />
       <svg ref={overlay} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" />
-      <div ref={tags} className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true" />
+      <div ref={tags} className="pointer-events-none absolute inset-0 overflow-hidden" data-stereo={stereo} aria-hidden="true" />
 
-      <div className={`pointer-events-none absolute bottom-6 right-5 max-md:hidden ${ready && !empty ? "" : "invisible"}`}>
+      <div className={`pointer-events-none absolute ${stage ? "bottom-[calc(var(--u,10px)*2.6)] left-1/2 -translate-x-1/2" : "bottom-6 right-5 max-md:hidden"} ${ready && !empty && showScale ? "" : "invisible"}`}>
         <div ref={scale} className="scale relative" role="img" aria-label="Scale bar" />
       </div>
 
@@ -91,7 +99,7 @@ export function Viewport() {
           </div>
         </div>
       )}
-      {empty && (
+      {empty && !stage && (
         <div className="pointer-events-none absolute inset-x-0 bottom-10 grid place-items-center px-6">
           {/* the hint never takes clicks from the grid: only its buttons do */}
           <div className="max-w-sm text-center">

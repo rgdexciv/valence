@@ -1,25 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { type Role, joinRoom, leaveRoom, liveAvailable, newRoomCode, validRoomCode } from "@/store/lab";
 import {
-  answerIncoming,
-  clearReference,
   defineElement,
-  freezeReference,
-  notify,
-  openLab,
-  receiveState,
-  receiveSubmission,
-  setLabField,
   setLattice,
   setPanel,
-  shareLab,
   showOrbital,
-  submitLab,
   useWorkspace,
 } from "@/store/workspace";
-import { message } from "@/wasm/engine";
 import { cpk } from "@/lib/swatch";
 import { Row, Section, Sheet, SheetHeader } from "./ui";
 
@@ -247,173 +235,6 @@ export function OrbitalPanel() {
             <p className="text-[11.5px] text-ink-3">{selected ? `Centred on the selected ${selected.name.toLowerCase()} atom.` : "Select an atom to centre the orbital on it."} Hydrogen-like orbital with a Slater effective nuclear charge.</p>
           </div>
         )}
-      </div>
-    </Sheet>
-  );
-}
-
-// ---------------------------------------------------------------- lab
-
-export function LabPanel() {
-  const open = useWorkspace((s) => s.panel === "lab");
-  const lab = useWorkspace((s) => s.lab);
-  const flat = useWorkspace((s) => s.flat);
-  const [room, setRoom] = useState("");
-  const [joined, setJoined] = useState<Role | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const copyLink = async (make: () => Promise<string | null>, done: string) => {
-    const link = await make();
-    if (!link) return;
-    try {
-      await navigator.clipboard.writeText(link);
-      notify(done);
-    } catch {
-      window.prompt("Copy this link", link);
-    }
-  };
-
-  const join = async (code: string, as: Role) => {
-    setBusy(true);
-    try {
-      await joinRoom(code, lab.from, as, {
-        onState: receiveState,
-        onSubmission: (p) => {
-          receiveSubmission(p);
-          notify(`${p.from || "A student"} submitted a result.`);
-        },
-        onPeers: (peers) => setLabField({ peers }),
-      });
-      setRoom(code);
-      setJoined(as);
-      notify(as === "instructor" ? "Room open. Send the code to your students only." : "Joined the room.");
-    } catch (e) {
-      notify(message(e), "error");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Sheet open={open} from="right" label="Lab session" className="dock absolute inset-y-0 right-0 z-30 flex w-[min(400px,100%)] flex-col border-l">
-      <SheetHeader title="Lab session" onClose={() => setPanel("lab")} />
-      <div className="scroll min-h-0 flex-1">
-        <Section title="The task">
-          <textarea
-            className="field !min-h-[72px] resize-none py-2 leading-snug"
-            placeholder="For example: find the lowest-energy conformation of butane."
-            value={lab.task}
-            maxLength={2000}
-            onChange={(e) => setLabField({ task: e.target.value })}
-            aria-label="Task for the students"
-          />
-          <input className="field mt-2" placeholder="Your name (shown on what you send)" value={lab.from} maxLength={80} onChange={(e) => setLabField({ from: e.target.value })} aria-label="Your name" />
-        </Section>
-
-        <Section title="Instructor">
-          <p className="mb-2 text-[12.5px] leading-snug text-ink-2">Freeze the molecule as it stands and hand out a link. Everything travels inside the link itself.</p>
-          <button className="ctl ctl-solid w-full" disabled={flat} onClick={() => void copyLink(shareLab, "Lab link copied. The frozen state is the reference.")} data-testid="lab-share">
-            Freeze and copy lab link
-          </button>
-        </Section>
-
-        <Section title="Compared with the reference">
-          {lab.hasReference ? (
-            <>
-              <Row label="Shape difference (RMSD)">
-                <span className="num" data-testid="lab-rmsd">
-                  {lab.rmsd < 0 ? "different atoms" : `${lab.rmsd.toFixed(3)} Å`}
-                </span>
-              </Row>
-              <Row label="Energy difference">
-                <span className={`num ${lab.dE < -0.005 ? "text-signal" : lab.dE > 0.005 ? "text-alert" : ""}`}>
-                  {lab.dE > 0 ? "+" : ""}
-                  {lab.dE.toFixed(2)} kcal/mol
-                </span>
-              </Row>
-              <p className="mt-1 text-[12px] text-ink-3">The white wireframe is the reference, fitted onto your current shape.</p>
-              <div className="mt-2 flex gap-1">
-                <button className="ctl ctl-quiet flex-1" onClick={() => void copyLink(submitLab, "Result link copied. Send it to your instructor.")} data-testid="lab-submit">
-                  Copy my result link
-                </button>
-                <button className="ctl" onClick={clearReference}>
-                  Clear
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <p className="text-[12.5px] leading-snug text-ink-2">No reference yet. Freeze one to measure how far a new shape has moved and how its energy compares.</p>
-              <button className="ctl ctl-quiet mt-2 w-full" disabled={flat} onClick={freezeReference} data-testid="lab-freeze">
-                Freeze current shape as reference
-              </button>
-            </>
-          )}
-        </Section>
-
-        <Section title="Live room">
-          {liveAvailable ? (
-            <>
-              <div className="flex gap-1">
-                <input className="field code" placeholder="Room code" value={room} onChange={(e) => setRoom(e.target.value)} aria-label="Room code" disabled={joined !== null} />
-                {joined ? (
-                  <button
-                    className="ctl ctl-quiet shrink-0"
-                    onClick={() => {
-                      void leaveRoom();
-                      setJoined(null);
-                      setLabField({ incoming: null, peers: 0 });
-                    }}
-                  >
-                    Leave
-                  </button>
-                ) : (
-                  <button className="ctl ctl-quiet shrink-0" disabled={busy || !validRoomCode(room.trim())} onClick={() => void join(room.trim(), "student")}>
-                    Join
-                  </button>
-                )}
-              </div>
-              {!joined && (
-                <button className="ctl ctl-quiet mt-1 w-full" disabled={busy} onClick={() => void join(newRoomCode(), "instructor")}>
-                  Open a new room as instructor
-                </button>
-              )}
-              {joined && (
-                <p className="mt-2 text-[12.5px] text-ink-2">
-                  {lab.peers} connected. {joined === "instructor" ? "Freezing sends the molecule to the room; results arrive here. Anyone with the code can take part." : "Copying your result link also sends it to the instructor."}
-                </p>
-              )}
-              {lab.incoming && (
-                <div className="mt-2 rounded-ctl border border-line-strong p-2.5">
-                  <p className="text-[13px]">A molecule arrived from the room{lab.incoming.from ? `, sent by ${lab.incoming.from}` : ""}. Loading it replaces what you have open.</p>
-                  <div className="mt-2 flex gap-1">
-                    <button className="ctl ctl-solid" onClick={() => answerIncoming(true)}>
-                      Load it
-                    </button>
-                    <button className="ctl" onClick={() => answerIncoming(false)}>
-                      Keep mine
-                    </button>
-                  </div>
-                </div>
-              )}
-            </>
-          ) : (
-            <p className="text-[12.5px] leading-snug text-ink-2">Live rooms are off: this build has no Supabase keys. Lab links work without a server.</p>
-          )}
-          {lab.submissions.length > 0 && (
-            <ul className="mt-2 space-y-1">
-              {lab.submissions.map((p, i) => (
-                <li key={i} className="row flex items-center gap-2 rounded-ctl px-2 py-1.5 text-[13px]">
-                  <span className="min-w-0 flex-1 truncate">{p.from || "Unnamed"}</span>
-                  <span className="num text-ink-2">{p.energy !== undefined ? `${p.energy.toFixed(2)} kcal/mol` : ""}</span>
-                  <button className="ctl ctl-quiet !min-h-8 text-[12.5px]" onClick={() => void openLab(p)}>
-                    Overlay
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Section>
       </div>
     </Sheet>
   );

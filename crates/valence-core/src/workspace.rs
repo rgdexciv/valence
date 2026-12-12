@@ -12,7 +12,7 @@ use crate::mechanics::forcefield::{DihRestraint, ForceField};
 use crate::mechanics::layout::{fit_2d, layout, layout_partial, L};
 use crate::mechanics::solver::Solver;
 use crate::mechanics::vsepr::{self, add_hydrogens, enforce_stereo_seeds, open_directions, perceive, seed_from_flat, Center, Geom};
-use crate::topology::graph::{Atom, Molecule, AROMATIC};
+use crate::topology::graph::{Atom, Molecule, StereoSpec, AROMATIC, IMPLICIT_H};
 use crate::topology::smiles::{parse_molfile, parse_smiles, to_molfile, to_smiles};
 use nalgebra::{Matrix3, Vector3};
 use std::collections::HashMap;
@@ -365,6 +365,134 @@ impl Workspace {
 
     pub fn molfile(&self) -> String {
         to_molfile(&self.mol, "Valence", self.flat)
+    }
+
+    // ---------------------------------------------------------------- mirroring
+
+    /// Serialise the workspace losslessly, so a second device can rebuild exactly this state:
+    /// both coordinate sets, implicit-hydrogen counts, aromatic flags, stereo seeds and the
+    /// mode. A MOL file loses several of these. Elements travel by symbol, so custom elements
+    /// only need the same symbol on the other side.
+    pub fn export_state(&self) -> String {
+        let bonds = self.mol.bond_list();
+        let mut s = format!("VLS1 {} {} {} {}\n", self.flat as u8, self.mol.n(), bonds.len(), self.mol.stereo.len());
+        for i in 0..self.mol.n() {
+            let a = self.mol.atom(i);
+            let sym = if a.el == 0 { "*" } else { E::el(a.el).sym };
+            s.push_str(&format!(
+                "a {} {} {} {} {} {} {} {} {} {}\n",
+                sym, a.charge, a.isotope, a.aromatic as u8, a.hcount, a.flat[0], a.flat[1], a.pos[0], a.pos[1], a.pos[2]
+            ));
+        }
+        for (a, b, o) in bonds {
+            s.push_str(&format!("b {a} {b} {o}\n"));
+        }
+        for st in &self.mol.stereo {
+            s.push_str(&format!("s {} {} {} {} {} {}\n", st.center, st.nbrs[0], st.nbrs[1], st.nbrs[2], st.nbrs[3], st.sign));
+        }
+        s
+    }
+
+    /// Rebuild a workspace written by `export_state`. The text comes from another device, so
+    /// every field is checked before anything is replaced.
+    pub fn import_state(&mut self, text: &str) -> Result<(), String> {
+        const MAX_ATOMS: usize = 4000;
+        let bad = |what: &str| format!("state: bad {what}");
+        let mut lines = text.lines();
+        let head: Vec<&str> = lines.next().unwrap_or("").split_whitespace().collect();
+        if head.len() != 5 || head[0] != "VLS1" {
+            return Err(bad("header"));
+        }
+        let num = |s: &str| s.parse::<usize>().map_err(|_| bad("count"));
+        let flat = match head[1] {
+            "0" => false,
+            "1" => true,
+            _ => return Err(bad("mode")),
+        };
+        let (na, nb, ns) = (num(head[2])?, num(head[3])?, num(head[4])?);
+        if na > MAX_ATOMS || nb > MAX_ATOMS * 4 || ns > MAX_ATOMS {
+            return Err("state: too large".into());
+        }
+        let mut m = Molecule::new();
+        let coord = |s: &str| -> Result<f64, String> {
+            let v: f64 = s.parse().map_err(|_| bad("coordinate"))?;
+            if v.is_finite() && v.abs() < 1e5 {
+                Ok(v)
+            } else {
+                Err(bad("coordinate"))
+            }
+        };
+        for _ in 0..na {
+            let f: Vec<&str> = lines.next().ok_or_else(|| bad("atom list"))?.split_whitespace().collect();
+            if f.len() != 11 || f[0] != "a" {
+                return Err(bad("atom"));
+            }
+            let el = if f[1] == "*" { 0 } else { E::by_symbol(f[1]).ok_or_else(|| format!("state: unknown element '{}'", f[1]))? };
+            let mut a = Atom::new(el);
+            a.charge = f[2].parse::<i8>().map_err(|_| bad("charge"))?.clamp(-9, 9);
+            a.isotope = f[3].parse::<u16>().map_err(|_| bad("isotope"))?.min(999);
+            a.aromatic = f[4] == "1";
+            a.hcount = f[5].parse::<i8>().map_err(|_| bad("hydrogen count"))?.clamp(-1, 8);
+            a.flat = [coord(f[6])?, coord(f[7])?];
+            a.pos = [coord(f[8])?, coord(f[9])?, coord(f[10])?];
+            m.add_atom(a);
+        }
+        for _ in 0..nb {
+            let f: Vec<&str> = lines.next().ok_or_else(|| bad("bond list"))?.split_whitespace().collect();
+            if f.len() != 4 || f[0] != "b" {
+                return Err(bad("bond"));
+            }
+            let order: u8 = f[3].parse().map_err(|_| bad("bond order"))?;
+            if !(1..=AROMATIC).contains(&order) {
+                return Err(bad("bond order"));
+            }
+            m.add_bond(num(f[1])?, num(f[2])?, order)?;
+        }
+        for _ in 0..ns {
+            let f: Vec<&str> = lines.next().ok_or_else(|| bad("stereo list"))?.split_whitespace().collect();
+            if f.len() != 7 || f[0] != "s" {
+                return Err(bad("stereo"));
+            }
+            let idx = |s: &str| -> Result<u32, String> {
+                let v: u32 = s.parse().map_err(|_| bad("stereo"))?;
+                if v as usize >= na && v != IMPLICIT_H {
+                    return Err(bad("stereo"));
+                }
+                Ok(v)
+            };
+            let sign: i8 = f[6].parse().map_err(|_| bad("stereo"))?;
+            m.stereo.push(StereoSpec { center: idx(f[1])?, nbrs: [idx(f[2])?, idx(f[3])?, idx(f[4])?, idx(f[5])?], sign: sign.signum() });
+        }
+        self.mol = m;
+        self.flat = flat;
+        self.reference = None;
+        self.ghost_buf.clear();
+        self.refresh();
+        Ok(())
+    }
+
+    /// Overwrite atom positions (3n floats) without touching the topology: the stage snaps
+    /// to the controller's settled geometry this way. In 2D these are grid coordinates.
+    pub fn set_positions(&mut self, xyz: &[f32]) -> Result<(), String> {
+        let n = self.mol.n();
+        if xyz.len() != n * 3 {
+            return Err("positions: wrong length".into());
+        }
+        if self.unfold.is_some() {
+            return Err("positions: busy unfolding".into());
+        }
+        if !xyz.iter().all(|v| v.is_finite() && v.abs() < 1e5) {
+            return Err("positions: coordinate out of range".into());
+        }
+        for i in 0..n {
+            let p = [xyz[i * 3] as f64, xyz[i * 3 + 1] as f64, if self.flat { 0.0 } else { xyz[i * 3 + 2] as f64 }];
+            if self.flat {
+                self.mol.atom_mut(i).flat = [p[0], p[1]];
+            }
+            self.x[i * 3..i * 3 + 3].copy_from_slice(&p);
+        }
+        self.sync();
+        Ok(())
     }
 
     // ---------------------------------------------------------------- simulation

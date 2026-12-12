@@ -510,3 +510,52 @@ fn coordination_chemistry() {
     let s = hi.summary_json();
     assert!(s.contains("\"spin\":\"high spin\"") && s.contains("\"unpaired\":4"), "{s}");
 }
+
+#[test]
+fn mirrored_state_is_exact() {
+    // a flat sketch carrying what a MOL file loses: stereo seeds, an explicit hydrogen next
+    // to implicit ones, a charge and an isotope
+    let mut ws = Workspace::new();
+    ws.load_smiles("N[C@@H](C)C(=O)[O-]", false).unwrap();
+    let h = ws.sketch_add_atom(1, 3.0, 2.0).unwrap();
+    ws.sketch_bond(0, h, 1).unwrap();
+    ws.set_isotope(2, 13);
+    let text = ws.export_state();
+    let mut copy = Workspace::new();
+    copy.import_state(&text).unwrap();
+    assert!(copy.flat);
+    assert_eq!(copy.export_state(), text);
+    assert_eq!(copy.smiles(), ws.smiles());
+    // both fold to the same molecule with the same handedness
+    ws.fold();
+    copy.fold();
+    ws.settle(8000);
+    copy.settle(8000);
+    assert_eq!(copy.mol.formula(), ws.mol.formula());
+    assert_eq!(copy.smiles(), ws.smiles());
+    // a 3D model round-trips, and positions can be overwritten in place
+    let text = ws.export_state();
+    let mut model = Workspace::new();
+    model.import_state(&text).unwrap();
+    assert!(!model.flat);
+    assert_eq!(model.mol.n(), ws.mol.n());
+    let shifted: Vec<f32> = ws.pos_buf.iter().map(|v| v + 0.25).collect();
+    model.set_positions(&shifted).unwrap();
+    assert!((model.pos_buf[0] - ws.pos_buf[0] - 0.25).abs() < 1e-5);
+    assert!(model.set_positions(&shifted[..3]).is_err());
+    assert!(model.set_positions(&vec![f32::NAN; shifted.len()]).is_err());
+    // damaged or hostile text is refused and leaves the workspace alone
+    for bad in ["", "VLS1 0 1 0 0
+a C 0 0 0 -1 0 0 NaN 0 0
+", "VLS1 0 2 1 0
+a C 0 0 0 -1 0 0 0 0 0
+a C 0 0 0 -1 1 0 1 0 0
+b 0 5 1
+", "VLS1 1 99999 0 0
+", "VLS1 1 1 0 0
+a Qq 0 0 0 -1 0 0 0 0 0
+"] {
+        assert!(model.import_state(bad).is_err(), "{bad:?}");
+    }
+    assert_eq!(model.mol.n(), ws.mol.n());
+}
