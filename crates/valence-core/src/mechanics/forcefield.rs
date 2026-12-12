@@ -293,7 +293,7 @@ impl ForceField {
     pub fn set_chirals(&mut self, specs: &[StereoSpec], n: usize) {
         self.chirals.clear();
         for s in specs {
-            if s.nbrs.iter().any(|&x| x == IMPLICIT_H || x as usize >= n) {
+            if s.center as usize >= n || s.nbrs.iter().any(|&x| x == IMPLICIT_H || x as usize >= n) {
                 continue;
             }
             self.chirals.push(ImprT { c: s.center, a: s.nbrs[1], b: s.nbrs[2], d: s.nbrs[3], v0: 0.77 * s.sign as f64, k: 18.0 });

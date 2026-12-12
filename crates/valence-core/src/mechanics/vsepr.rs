@@ -632,7 +632,7 @@ pub fn enforce_stereo_seeds(mol: &mut Molecule) {
     let specs = mol.stereo.clone();
     for s in specs {
         let c = s.center as usize;
-        if s.nbrs.iter().any(|&x| x == IMPLICIT_H || x as usize >= mol.n()) {
+        if c >= mol.n() || s.nbrs.iter().any(|&x| x == IMPLICIT_H || x as usize >= mol.n()) {
             continue;
         }
         let pc = mol.atom(c).pos;

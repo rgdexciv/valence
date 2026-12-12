@@ -17,7 +17,8 @@ export function PresentBar() {
   useEffect(() => {
     if (phase !== "off") void initDeck();
   }, [phase]);
-  if (phase === "off") return null;
+  // "offer" is answered in the Present panel, which is already open
+  if (phase === "off" || phase === "offer") return null;
 
   const live = phase === "live";
   const label = phase === "pairing" ? "Pairing" : phase === "connecting" ? "Connecting" : phase === "lost" ? "Reconnecting" : hold ? "On hold" : "Live";

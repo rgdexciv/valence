@@ -9,6 +9,10 @@
 // listening on them see only ciphertext. Messages carry a per-sender sequence number: the
 // receiver drops repeats (the relay delivers each frame twice, once per broker), holds early
 // arrivals until the gap fills, and reports a gap it cannot fill so the session can resync.
+//
+// Messages meant for one end carry that end's link id (`r`). Link ids are new every time a link
+// opens, so a frame recorded from an earlier link and played back later is addressed to an id
+// that no longer exists and is dropped before it reaches the session.
 
 import { concat, deflate, fromUtf8, inflate, randomId, utf8 } from "./bytes";
 import { Mqtt, type MqttState } from "./mqtt";
@@ -34,6 +38,8 @@ export interface Envelope {
   t: string;
   d?: unknown;
   u?: 1;
+  /** Recipient link id; absent on a broadcast (a hello, or a stage looking for its controller). */
+  r?: string;
 }
 
 export interface LinkStatus {
@@ -59,6 +65,8 @@ interface Peer {
 export class Link {
   /** This end's sender id; a new one for every link, so replays of older links never match. */
   readonly id = randomId(9);
+  /** The other end's link id once the session has pinned it: where `send` addresses messages. */
+  to: string | null = null;
   private out: Direction;
   private in: Direction;
   private brokers: Mqtt[] = [];
@@ -131,10 +139,25 @@ export class Link {
 
   // ------------------------------------------------------------------ sending
 
-  /** Queue a message. Unordered messages (camera, pings) skip the ordering buffer. */
+  /** Queue a message for the pinned peer (`to`). Unordered messages (camera, pings) skip the ordering buffer. */
   send(t: string, d?: unknown, unordered = false): void {
+    this.emit(t, d, unordered, this.to);
+  }
+
+  /** Queue a message for one particular link. */
+  sendTo(to: string, t: string, d?: unknown): void {
+    this.emit(t, d, false, to);
+  }
+
+  /** Queue a message for whoever holds the key. */
+  broadcast(t: string, d?: unknown): void {
+    this.emit(t, d, false, null);
+  }
+
+  private emit(t: string, d: unknown, unordered: boolean, to: string | null) {
     if (this.closed) return;
     const env: Envelope = unordered ? { i: this.id, n: ++this.useq, t, d, u: 1 } : { i: this.id, n: ++this.seq, t, d };
+    if (to) env.r = to;
     void this.encodeAndSend(env);
   }
 
@@ -227,6 +250,8 @@ export class Link {
     }
     if (typeof env !== "object" || env === null || typeof env.i !== "string" || env.i.length > 32 || typeof env.t !== "string" || env.t.length > 24) return;
     if (!Number.isSafeInteger(env.n) || env.n < 1) return;
+    // addressed to another link (or to an earlier link of this end): not ours
+    if (env.r !== undefined && env.r !== this.id) return;
     this.order(env);
   }
 
@@ -255,7 +280,7 @@ export class Link {
       // a sender we have not heard from yet starts wherever it is now
       p = { next: first, lastU: 0, held: new Map(), timer: null };
       this.peers.set(i, p);
-      if (this.peers.size > 8) this.peers.delete(this.peers.keys().next().value as string);
+      if (this.peers.size > 32) this.peers.delete(this.peers.keys().next().value as string);
     }
     return p;
   }

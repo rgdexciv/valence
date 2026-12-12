@@ -143,6 +143,12 @@ test("a phone pairs with a stage from its QR link over the relay, and the code w
   await ready(phone);
   // the pairing secret leaves the address bar at once
   await expect.poll(() => phone.evaluate("window.location.hash")).toBe("");
+  // nothing reaches the big screen until the presenter says yes
+  await expect(phone.getByTestId("pair-offer")).toBeVisible();
+  await expect(phone.getByTestId("present-bar")).toHaveCount(0);
+  await phone.waitForTimeout(1500);
+  await expect(stage.getByTestId("pair-link")).toBeVisible();
+  await phone.getByTestId("pair-accept").click();
   await expect(phone.getByTestId("present-bar")).toHaveAttribute("data-phase", "live", { timeout: 60_000 });
   await expect(stage.getByTestId("stage-status")).toHaveAttribute("data-phase", "live", { timeout: 30_000 });
   await expect(stage.getByTestId("pair-link")).toHaveCount(0);
@@ -155,13 +161,22 @@ test("a phone pairs with a stage from its QR link over the relay, and the code w
   const thief = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
   await thief.goto(href);
   await ready(thief);
-  await expect(thief.getByTestId("present-bar")).toHaveCount(0, { timeout: 40_000 });
-  await thief.getByTestId("open-present").click();
-  await expect(thief.getByText("may already have been used")).toBeVisible();
+  await thief.getByTestId("pair-accept").click();
+  await expect(thief.getByText("may already have been used")).toBeVisible({ timeout: 40_000 });
+  await expect(thief.getByTestId("present-bar")).toHaveCount(0);
   // and the stage still belongs to the phone
   await load(phone, "c1ccccc1");
   await mirrored(phone, stage);
   expect(await probe(stage, (v) => v.atomCount())).toBe(12);
+
+  // a reload gives the stage a new link; the phone meets it again and it catches up
+  await stage.reload();
+  await ready(stage);
+  await expect(stage.getByTestId("stage-status")).toHaveAttribute("data-phase", "live", { timeout: 60_000 });
+  await expect.poll(() => probe(stage, (v) => v.atomCount()), { timeout: 30_000 }).toBe(12);
+  await load(phone, "C1CCCCC1");
+  await mirrored(phone, stage);
+  expect(await probe(stage, (v) => v.atomCount())).toBe(18);
 
   await big.close();
   await phoneCtx.close();

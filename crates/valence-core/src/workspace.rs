@@ -461,7 +461,17 @@ impl Workspace {
                 Ok(v)
             };
             let sign: i8 = f[6].parse().map_err(|_| bad("stereo"))?;
-            m.stereo.push(StereoSpec { center: idx(f[1])?, nbrs: [idx(f[2])?, idx(f[3])?, idx(f[4])?, idx(f[5])?], sign: sign.signum() });
+            let center = idx(f[1])?;
+            let nbrs = [idx(f[2])?, idx(f[3])?, idx(f[4])?, idx(f[5])?];
+            // the centre is a real atom; its four neighbours are distinct and are not the centre
+            // (at most one may be the implicit hydrogen)
+            if center == IMPLICIT_H
+                || nbrs.contains(&center)
+                || (0..4).any(|a| (a + 1..4).any(|b| nbrs[a] == nbrs[b]))
+            {
+                return Err(bad("stereo"));
+            }
+            m.stereo.push(StereoSpec { center, nbrs, sign: sign.signum() });
         }
         self.mol = m;
         self.flat = flat;

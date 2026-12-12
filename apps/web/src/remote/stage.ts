@@ -47,7 +47,8 @@ interface Session {
   device: string | null;
   /** The controller's current link id, pinned once it answers a fresh nonce. */
   peer: string | null;
-  nonce: string;
+  /** The nonce handed to each controller link that said hello; a snapshot must echo its own. */
+  nonces: Map<string, string>;
   lastSeen: number;
   directTries: number;
 }
@@ -138,17 +139,17 @@ function onPairingMessage(p: Pairing, e: Envelope) {
   const d = e.d;
   if (!isObj(d) || !isStr(d.dev, 40) || !isStr(d.name, 80)) return;
   if (p.welcomed) {
-    if (p.welcomed.dev === d.dev) p.link.send("welcome", { s: p.welcomed.s });
+    if (p.welcomed.dev === d.dev) p.link.sendTo(e.i, "welcome", { s: p.welcomed.s });
     return;
   }
   const secret = randomBytes(16);
   p.welcomed = { dev: d.dev, s: toBase64Url(secret) };
-  p.link.send("welcome", { s: p.welcomed.s });
+  p.link.sendTo(e.i, "welcome", { s: p.welcomed.s });
   if (pairing === p) closePairing();
   else setTimeout(() => p.link.close(), 6000);
   // the previous controller, if any, is told to stop
   if (session) {
-    session.link.send("bye", { reason: "replaced" });
+    if (session.peer) session.link.send("bye", { reason: "replaced" });
     const old = session.link;
     setTimeout(() => old.close(), 1500);
     session = null;
@@ -158,7 +159,7 @@ function onPairingMessage(p: Pairing, e: Envelope) {
 }
 
 async function openSession(secret: Uint8Array, device: string | null, mode: "relay" | "local") {
-  const s: Session = { secret, link: null as unknown as Link, device, peer: null, nonce: randomId(12), lastSeen: 0, directTries: 0 };
+  const s: Session = { secret, link: null as unknown as Link, device, peer: null, nonces: new Map(), lastSeen: 0, directTries: 0 };
   session = s;
   s.link = await Link.open(secret, "stage", mode, {
     message: (e) => onSessionMessage(s, e),
@@ -190,9 +191,14 @@ async function openSession(secret: Uint8Array, device: string | null, mode: "rel
   timers.push(again);
 }
 
+/**
+ * Ask for the full picture. The pinned controller answers with a snapshot; before one is pinned
+ * (a reload, a local window opening) the call goes to anyone with the key, and the controller
+ * answers with a hello, which starts a fresh handshake.
+ */
 function askForSnapshot(s: Session) {
-  s.nonce = randomId(12);
-  s.link.send("resync", { nonce: s.nonce });
+  if (s.peer) s.link.send("resync", {});
+  else s.link.broadcast("resync", {});
 }
 
 function onSessionMessage(s: Session, e: Envelope) {
@@ -205,15 +211,23 @@ function onSessionMessage(s: Session, e: Envelope) {
     s.device = d.dev;
     if (useStage.getState().local === false) writeJson(SAVED, { secret: toBase64Url(s.secret), device: s.device }, "session");
     set({ controller: d.name });
-    s.nonce = randomId(12);
-    s.link.send("ready", { nonce: s.nonce, w: window.innerWidth, h: window.innerHeight });
+    // a replayed hello only earns a nonce for a link that is gone; it cannot unseat the controller
+    const nonce = randomId(12);
+    s.nonces.delete(e.i);
+    s.nonces.set(e.i, nonce);
+    if (s.nonces.size > 4) s.nonces.delete(s.nonces.keys().next().value as string);
+    s.link.sendTo(e.i, "ready", { nonce, w: window.innerWidth, h: window.innerHeight });
     return;
   }
+  const directed = e.r === s.link.id;
   if (e.t === "snap") {
-    if (!isObj(d) || d.nonce !== s.nonce) return;
+    // from the pinned controller, or from a link answering the nonce it was just given
+    if (!directed || !isObj(d) || (e.i !== s.peer && (!isStr(d.nonce, 64) || s.nonces.get(e.i) !== d.nonce))) return;
     const snap = parseSnapshot(d);
     if (!snap) return;
+    s.nonces.delete(e.i);
     s.peer = e.i;
+    s.link.to = e.i;
     s.lastSeen = Date.now();
     try {
       stageSnapshot(snap);
@@ -232,8 +246,8 @@ function onSessionMessage(s: Session, e: Envelope) {
     }
     return;
   }
-  // everything else only from the pinned controller link
-  if (e.i !== s.peer) return;
+  // everything else only from the pinned controller link, addressed to this one
+  if (e.i !== s.peer || !directed) return;
   s.lastSeen = Date.now();
   if (useStage.getState().phase === "offline") set({ phase: "live" });
   switch (e.t) {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { openLocalStage, setHold, stopPresenting, updateStage, usePresent } from "@/remote/controller";
+import { acceptPairing, declinePairing, openLocalStage, setHold, stopPresenting, updateStage, usePresent } from "@/remote/controller";
 import { addSlide, initDeck, moveSlide, nextSlide, prevSlide, removeSlide, showSlide, useDeck } from "@/remote/deck";
 import type { CameraMode, LabelMode, StageSettings } from "@/remote/protocol";
 import { clearReference, freezeReference, frame, notify, setPanel, useWorkspace } from "@/store/workspace";
@@ -66,6 +66,26 @@ function Connection() {
   const blank = useWorkspace((s) => s.stage.blank);
   // the workbench only ever renders in the browser
   const stageUrl = `${window.location.origin}/stage`;
+
+  if (phase === "offer") {
+    return (
+      <Section title="Big screen">
+        <div data-testid="pair-offer">
+          <p className="text-[13px] leading-snug text-ink">Connect to the screen you just scanned?</p>
+          <p className="mt-1 text-[12.5px] leading-snug text-ink-3">Everything on this workbench, including the molecule open now, will show on that screen until you stop.</p>
+          <div className="mt-2.5 flex gap-1.5">
+            <button className="ctl ctl-solid flex-1" onClick={acceptPairing} data-testid="pair-accept">
+              <Icon.screen />
+              Connect
+            </button>
+            <button className="ctl ctl-quiet" onClick={declinePairing}>
+              Not now
+            </button>
+          </div>
+        </div>
+      </Section>
+    );
+  }
 
   if (phase === "off" || phase === "pairing" || phase === "connecting") {
     const busy = phase !== "off";

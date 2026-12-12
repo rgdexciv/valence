@@ -133,6 +133,11 @@ client isolation). Two windows of one browser use a BroadcastChannel instead.
 - The QR code works once. The first phone to use it receives a fresh session secret and the
   pairing secret is dropped, so a photo of the screen taken later is worthless. Press **P** to
   pair a different phone; the previous one is told to stop.
+- Opening a pairing link only asks; nothing is shown on the stage until the presenter taps
+  **Connect**, so a link sent from elsewhere cannot put someone's workbench on a stranger's screen.
+- Every link gets a new random id, and messages for one end are addressed to its id. A message
+  recorded off a broker and played back later is addressed to a link that no longer exists, so
+  it cannot end the session, steer the camera or unseat the controller.
 - The phone's engine is wrapped so each editing call is repeated on the stage's engine. Both
   kernels are deterministic; when the phone's model comes to rest, the stage snaps to its exact
   positions, so the room sees the same geometry to a hundredth of an ångström.
