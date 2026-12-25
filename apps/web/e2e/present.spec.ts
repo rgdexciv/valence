@@ -214,6 +214,24 @@ test("the stage follows the presenter's camera, lattices, orbitals and a lesson 
     }, { message: "stage viewing direction", timeout: 10_000 })
     .toBeLessThan(0.02);
 
+  // The camera buttons bypass pointer gestures but still steer a following stage.
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  const zoom = await probe(page, (v) => v.pose().k);
+  expect(zoom).toBeLessThan(want.k);
+  await expect.poll(() => probe(stage, (v) => v.pose().k)).toBeCloseTo(zoom, 2);
+  const rotate = page.getByRole("button", { name: "Rotate model" });
+  await rotate.click();
+  await expect.poll(async () => Math.abs((await probe(stage, (v) => v.pose().a)) - want.a)).toBeGreaterThan(0.05);
+  await rotate.click();
+  // Both cameras ease to a stop. Compare their settled angles, including across ±π.
+  await expect.poll(async () => {
+    const a = await probe(page, (v) => v.pose().a);
+    await page.waitForTimeout(250);
+    const b = await probe(page, (v) => v.pose().a);
+    const delta = (await probe(stage, (v) => v.pose().a)) - b;
+    return Math.abs(b - a) + Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta)));
+  }).toBeLessThan(0.005);
+
   // a lesson: two slides, stepped through
   await page.getByTestId("open-present").click();
   await page.getByTestId("add-slide").click();

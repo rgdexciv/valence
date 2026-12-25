@@ -824,6 +824,8 @@ export class ValenceScene {
     const { polar, azimuth, radius } = this.orbitNow();
     this.setOrbit(polar, azimuth, THREE.MathUtils.clamp(radius / factor, this.controls.minDistance, this.controls.maxDistance));
     this.controls.update();
+    // Button zoom bypasses OrbitControls' pointer events.
+    if (this.reporting) this.listener.camera?.(this.cameraPose());
     this.dirty = true;
   }
 
@@ -1703,7 +1705,8 @@ export class ValenceScene {
   }
 
   private reportPose(now: number, moved: boolean) {
-    const live = this.userCam || now < this.userCamUntil;
+    // Slow devices can take longer than the pointer grace period to damp rotation.
+    const live = this.userCam || this.controls.autoRotate || now < this.userCamUntil || (this.finalPose && moved);
     if (moved && live && now - this.lastPoseAt > 45) {
       this.lastPoseAt = now;
       this.listener.camera?.(this.cameraPose());
@@ -1756,6 +1759,7 @@ export class ValenceScene {
   }
 
   setTurntable(on: boolean, speed: number) {
+    if (this.turntable && !on && this.reporting) this.finalPose = true;
     this.turntable = on;
     this.controls.autoRotateSpeed = speed;
     if (on) this.goal = null;
