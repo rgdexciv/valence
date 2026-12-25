@@ -25,6 +25,7 @@ export function Settings() {
   const open = useWorkspace(s => s.panel === "settings");
   const lattice = useWorkspace(s => s.latticeOn);
   const flat = useWorkspace(s => s.flat) && !lattice;
+  const gridKey = layout.mode === "Lecture" && !lattice ? "lectureGrid" : "grid";
   const [busy, setBusy] = useState(false);
 
   async function exportFigure() {
@@ -40,7 +41,7 @@ export function Settings() {
     }
   }
 
-  function toggle(key: "hydrogens" | "monochrome" | "grid" | "axes" | "scale" | "stereo", label: string) {
+  function toggle(key: "hydrogens" | "monochrome" | "axes" | "scale" | "stereo", label: string) {
     return <label>{label}<input type="checkbox" checked={d[key]} onChange={e => set({ [key]: e.target.checked })} /></label>;
   }
 
@@ -76,7 +77,25 @@ export function Settings() {
         </section>}
         <section>
           <h3>Guides</h3>
-          {!flat && toggle("grid", "Dot grid")}
+          {!flat && <>
+            <label>Background
+              <select className="field" aria-keyshortcuts="g" value={d[gridKey] ? d.pattern : "plain"}
+                onChange={e => {
+                  const pattern = e.target.value;
+                  if (pattern === "lines" || pattern === "dots") set({ [gridKey]: true, pattern });
+                  else set({ [gridKey]: false });
+                }}>
+                <option value="lines">Graph paper</option>
+                <option value="dots">Dots</option>
+                <option value="plain">Plain white</option>
+              </select>
+            </label>
+            {d[gridKey] && <Slider label="Grid contrast" min={10} max={100} step={5} value={d.contrast} unit="%" onChange={contrast => set({ contrast })} />}
+            <p className="mb-2 text-xs text-ink-3">
+              Press <kbd>G</kbd> to toggle the grid.
+              {d[gridKey] && d.pattern === "lines" && " Each large square spans one scale bar at the camera’s focus depth."}
+            </p>
+          </>}
           {toggle("axes", "Orientation axes")}
           {toggle("scale", "Scale bar")}
           {!lattice && toggle("stereo", "Stereochemistry")}

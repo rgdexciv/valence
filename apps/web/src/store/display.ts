@@ -7,7 +7,10 @@ export const defaults = {
   bonds: 100,
   hydrogens: true,
   monochrome: false,
-  grid: false,
+  grid: true,
+  lectureGrid: false,
+  pattern: "lines" as "lines" | "dots",
+  contrast: 50,
   axes: true,
   scale: true,
   stereo: true,
@@ -18,6 +21,16 @@ export const defaults = {
 
 export type DisplaySettings = typeof defaults;
 
+// The original display settings had a single, opt-in dot grid.
+// Keep explicit dot grids and the exact visibility of older named presets.
+export function restoreDisplay(saved: Partial<DisplaySettings>, preset = false): DisplaySettings {
+  if (saved.pattern) return { ...defaults, ...saved };
+  return { ...defaults, ...saved, grid: preset ? !!saved.grid : true, pattern: saved.grid ? "dots" : "lines" };
+}
+
 export const useDisplay = create(
-  persist(() => ({ ...defaults }), { name: "valence.display.v1" }),
+  persist(() => ({ ...defaults }), {
+    name: "valence.display.v1",
+    merge: saved => restoreDisplay((saved ?? {}) as Partial<DisplaySettings>),
+  }),
 );

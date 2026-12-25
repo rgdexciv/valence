@@ -8,6 +8,7 @@ import { Formula, Icon } from "./ui";
 /** Keep model identity and camera controls available even with both panels closed. */
 export function SceneControls() {
   const lecture = useLayout(s => s.mode === "Lecture");
+  const focus = useWorkspace(s => s.focus);
   const display = useDisplay();
   const axes = useRef<HTMLCanvasElement>(null);
   const title = useWorkspace((s) => s.title);
@@ -30,7 +31,10 @@ export function SceneControls() {
     return () => scene?.setTurntable(false, 1.6);
   }, [spin, display.speed]);
 
-  useEffect(() => { getScene()?.configure(display); }, [display]);
+  useEffect(() => {
+    const grid = lecture && !lattice ? display.lectureGrid && !focus : display.grid;
+    getScene()?.configure({ ...display, grid });
+  }, [display, lecture, lattice, focus]);
 
   return (
     <>

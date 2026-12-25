@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { CamPose } from "@/remote/protocol";
-import { type DisplaySettings, useDisplay } from "@/store/display";
+import { restoreDisplay, type DisplaySettings, useDisplay } from "@/store/display";
 import { useLayout, switchMode } from "@/store/layout";
 import { getScene, notify, useWorkspace } from "@/store/workspace";
 
@@ -49,7 +49,7 @@ export function Presets() {
   function apply(preset: Preset) {
     switchMode(preset.layout.mode);
     useLayout.setState(preset.layout);
-    useDisplay.setState(preset.display);
+    useDisplay.setState(restoreDisplay(preset.display, true));
     // Wait for panel widths and the canvas aspect ratio to update.
     const pose = preset.camera;
     if (pose) requestAnimationFrame(() => requestAnimationFrame(() => {

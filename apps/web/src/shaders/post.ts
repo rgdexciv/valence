@@ -69,7 +69,9 @@ uniform vec2 uRes;
 uniform vec2 uAoRes;
 uniform float uAoMix;
 uniform float uPaper;
-uniform float uDots;
+uniform float uGrid; // signed contrast, positive for lines and negative for dots
+uniform float uPitch; // one scale bar in drawing-buffer pixels
+uniform float uPixelRatio;
 uniform float uSolid; // 0 on the drafting grid, 1 for a model
 varying vec2 vUv;
 
@@ -114,9 +116,25 @@ void main() {
   vec3 col = c.rgb;
   if (uAoMix > 0.01 && d < 1.0) col *= mix(1.0, occlusion(d), uAoMix);
   col = mix(col, neutral(col), uSolid);
-  vec2 dotPos = mod(gl_FragCoord.xy, 26.0) - 13.0;
-  float dots = 1.0 - smoothstep(0.2, 1.45, length(dotPos));
-  vec3 backdrop = vec3(uPaper - 0.25 * dots * uSolid * uDots);
+  vec3 backdrop = vec3(uPaper);
+  if (uGrid != 0.0 && uSolid > 0.0) {
+    // Centre the paper on the optical axis. Only uncovered pixels get ink.
+    vec2 p = gl_FragCoord.xy - floor(uRes * 0.5) - 0.5;
+    vec2 major = abs(p - uPitch * round(p / uPitch)) / uPixelRatio;
+    vec2 minor = abs(p - (uPitch / 5.0) * round(p * 5.0 / uPitch)) / uPixelRatio;
+    float weight;
+    if (uGrid > 0.0) {
+      float fine = 1.0 - smoothstep(0.0, 1.0, min(minor.x, minor.y));
+      float bold = 1.0 - smoothstep(0.1, 1.1, min(major.x, major.y));
+      weight = max(fine * 0.21, bold * 0.42);
+    } else {
+      weight = 0.72 * (1.0 - smoothstep(0.35, 1.45, length(minor)));
+    }
+    // Soften the graph under the title and instruments at the canvas edges.
+    float edge = min(vUv.y, 1.0 - vUv.y) * uRes.y / uPixelRatio;
+    float fade = mix(0.52, 1.0, smoothstep(0.0, 140.0, edge));
+    backdrop -= vec3(1.02, 0.94, 0.84) * weight * abs(uGrid) * uSolid * fade;
+  }
   col += (1.0 - c.a) * backdrop;
   gl_FragColor = vec4(col, 1.0);
   #include <colorspace_fragment>

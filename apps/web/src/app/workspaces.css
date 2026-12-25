@@ -245,3 +245,18 @@
   .bench:has(.settings[data-open=true]) .models { flex: 0 0 48%; }
   .bench:has(.settings[data-open=true]) :is(.coordinates, .analysis-pane, .lecture, .divider, .view-bar, .axes, .ruler, .models > .sheet, .identity) { display: none; }
 }
+
+/* The ruler spans five minor cells at the depth of the camera target. */
+.scale[data-graph=true] {
+  background: linear-gradient(to right, #585f68 1px, transparent 1px) 0 bottom / 20% 3px repeat-x;
+  background-origin: border-box;
+}
+.scale[data-graph=true]::before {
+  font: 500 12px var(--font-mono);
+  color: var(--color-ink);
+  text-shadow: 0 0 4px white, 0 0 3px white;
+}
+.settings kbd { font: 500 11px var(--font-mono); padding: 0 4px; border: 1px solid var(--color-line-strong); border-radius: 3px; }
+@container (min-width: 683px) and (max-width: 920px) {
+  .ruler:has(.scale[data-graph=true]) { bottom: 100px; }
+}

@@ -140,7 +140,7 @@ export class ValenceScene {
   private ring = { n: 6, aromatic: false };
   private view: ViewMode = "sticks";
   private showH = true;
-  private gridOn = false;
+  private gridStrength = 0;
   private fieldKind: "density" | "orbital" | null = null;
   private fieldClock = 0;
   private wasBusy = false;
@@ -745,9 +745,9 @@ export class ValenceScene {
       }
       this.pace(now);
       this.measure();
+      this.drawScale();
       this.studio.render(this.scene, this.over, this.camera, this.stageCentre, this.stageRadius, this.latticeOn ? 1 : 1 - this.shared.uFlat.value);
       this.placeTags();
-      this.drawScale();
       this.drawAxes();
     }
   };
@@ -846,8 +846,8 @@ export class ValenceScene {
     this.shared.uBall.value = this.latticeUniforms.uBall.value = display.atoms / 100;
     this.shared.uStick.value = 0.105 * display.bonds / 100;
     this.shared.uMono.value = this.latticeUniforms.uMono.value = Number(display.monochrome);
-    this.gridOn = display.grid;
-    this.studio.setPaper(1, this.gridOn);
+    this.gridStrength = display.grid ? (display.pattern === "dots" ? -1 : 1) * display.contrast / 100 : 0;
+    this.studio.setPaper(1, this.gridStrength);
     if (this.showH !== display.hydrogens) {
       this.showH = display.hydrogens;
       this.syncHydrogens();
@@ -858,7 +858,7 @@ export class ValenceScene {
     this.dirty = true;
   }
 
-  /** Re-render the current pose at export resolution, without the interface or drafting dots. */
+  /** Re-render the current pose at export resolution, without the interface or background guides. */
   async exportPng(longEdge: number) {
     if (this.busyAnimating()) throw new Error("Wait for the model to finish folding.");
     const size = this.renderer.getSize(new THREE.Vector2());
@@ -867,14 +867,14 @@ export class ValenceScene {
     try {
       this.renderer.setDrawingBufferSize(Math.round(size.x * scale), Math.round(size.y * scale), 1);
       this.studio.resize();
-      this.studio.setPaper(1, false);
+      this.studio.setPaper(1, 0);
       this.studio.render(this.scene, this.over, this.camera, this.stageCentre, this.stageRadius, 1);
       // toBlob snapshots synchronously before the drawing buffer is discarded.
       return new Promise<Blob>((resolve, reject) => {
         this.dom.toBlob(blob => blob ? resolve(blob) : reject(new Error("Image export failed.")));
       });
     } finally {
-      this.studio.setPaper(1, this.gridOn);
+      this.studio.setPaper(1, this.gridStrength);
       this.renderer.setDrawingBufferSize(size.x, size.y, ratio);
       this.studio.resize();
       this.dirty = true;
@@ -1774,7 +1774,7 @@ export class ValenceScene {
   /** Stage mode: the canvas only displays. */
   setPassive(on: boolean) {
     this.passive = on;
-    this.studio.setPaper(on ? 0.008 : 1, false);
+    this.studio.setPaper(on ? 0.008 : 1, 0);
     this.shared.uInk.value.set(on ? "#f4f5f6" : INK);
     this.gridMat.uniforms.uColor.value.set(on ? "#ffffff" : "#25313a");
     this.dom.style.cursor = on ? "none" : "";
@@ -2264,9 +2264,17 @@ export class ValenceScene {
     const dist = this.camera.position.distanceTo(this.controls.target);
     const px = this.dom.clientHeight / (2 * dist * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
     if (this.flat) this.tagLayer.style.setProperty("--atom", `${THREE.MathUtils.clamp(px * 0.3, 13, 34).toFixed(1)}px`);
+    // Share a 1–2–5 interval with the shader, even when the ruler is hidden.
+    const graph = this.gridStrength !== 0 && (!this.flat || this.latticeOn);
+    const minWidth = graph ? 82 : 44;
+    const target = minWidth / px;
+    const unit = 10 ** Math.floor(Math.log10(target));
+    const len = Number(((target <= unit ? 1 : target <= 2 * unit ? 2 : target <= 5 * unit ? 5 : 10) * unit).toPrecision(2));
+    const width = len * px;
+    this.studio.setGridSpacing(width);
     if (!el) return;
-    const len = [0.5, 1, 2, 5, 10, 20, 50].find((v) => v * px >= 44) ?? 50;
-    el.style.width = `${(len * px).toFixed(1)}px`;
+    el.dataset.graph = String(graph);
+    el.style.width = `${width.toFixed(1)}px`;
     const text = `${len} Å`;
     if (el.dataset.label !== text) el.dataset.label = text;
   }

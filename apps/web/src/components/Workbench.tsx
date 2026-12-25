@@ -68,6 +68,15 @@ export default function Workbench() {
           if (s.flat) fold();
           else unfold();
           break;
+        case "g":
+        case "G": {
+          if (e.repeat || (s.flat && !s.latticeOn)) return;
+          const lecture = useLayout.getState().mode === "Lecture" && !s.latticeOn;
+          if (lecture && s.focus) return;
+          const key = lecture ? "lectureGrid" : "grid";
+          useDisplay.setState({ [key]: !useDisplay.getState()[key] });
+          break;
+        }
         case "h":
         case "H":
           useWorkspace.setState({ focus: !s.focus });
