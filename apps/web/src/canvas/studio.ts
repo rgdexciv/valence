@@ -62,6 +62,8 @@ export class Studio {
         uRes: { value: new THREE.Vector2() },
         uAoRes: { value: new THREE.Vector2() },
         uAoMix: { value: 0 },
+        uPaper: { value: 1 },
+        uDots: { value: 0 },
         uSolid: { value: 0 },
       },
       depthFunc: THREE.AlwaysDepth,
@@ -81,6 +83,11 @@ export class Studio {
     cast.frustumCulled = false;
     this.casters.add(cast);
     this.pairs.push({ from, cast });
+  }
+
+  setPaper(brightness: number, dots: boolean) {
+    this.finishMat.uniforms.uPaper.value = brightness;
+    this.finishMat.uniforms.uDots.value = Number(dots);
   }
 
   resize() {

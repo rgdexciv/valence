@@ -114,7 +114,7 @@ void main() {
   vec3 key = normalize(vec3(0.42, 0.72, 0.62));
   float spec = pow(max(dot(n, normalize(key + v)), 0.0), 140.0);
   vec3 col = vColor * (0.035 + fres * 0.62) + vec3(1.0) * (spec * 0.35 + fres * fres * 0.10);
-  gl_FragColor = vec4(col * uOpacity, 1.0);
+  gl_FragColor = vec4(col, (0.09 + fres * 0.58) * uOpacity);
   #include <colorspace_fragment>
 }
 `;

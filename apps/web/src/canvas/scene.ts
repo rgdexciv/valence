@@ -6,7 +6,7 @@ import gsap from "gsap";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Studio } from "@/canvas/studio";
-import { swatch } from "@/lib/swatch";
+import { pigment, swatch } from "@/lib/swatch";
 import type { CamPose, LabelMode } from "@/remote/protocol";
 import { atomFrag, atomVert, glassFrag, glassVert } from "@/shaders/atoms";
 import { bondFrag, bondVert } from "@/shaders/bonds";
@@ -54,8 +54,8 @@ const AROMATIC = 4;
 
 // Colour on the canvas is the elements' own, plus one signal
 // colour for what the user is touching and the two orbital phases.
-const SIGNAL = "#54ead2";
-const INK = "#f4f4f5";
+const SIGNAL = "#445c73";
+const INK = "#1b1e22";
 const PHASE_POS = "#4f93ff";
 const PHASE_NEG = "#f0525a";
 
@@ -253,7 +253,6 @@ export class ValenceScene {
       uniforms: this.shared,
       transparent: true,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
     });
     this.glass = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 12), glassMat, 1);
     this.glass.frustumCulled = false;
@@ -288,7 +287,7 @@ export class ValenceScene {
       fragmentShader: gridFrag,
       uniforms: {
         uOpacity: { value: 1 },
-        uColor: { value: new THREE.Color("#ffffff") },
+        uColor: { value: new THREE.Color("#25313a") },
         uCell: { value: 1.5 },
         uCentre: { value: new THREE.Vector2() },
       },
@@ -349,7 +348,7 @@ export class ValenceScene {
 
     this.ghost = new THREE.InstancedMesh(
       new THREE.IcosahedronGeometry(1, 1),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.22 }),
+      new THREE.MeshBasicMaterial({ color: 0x58626d, wireframe: true, transparent: true, opacity: 0.22 }),
       512,
     );
     this.ghost.count = 0;
@@ -364,7 +363,7 @@ export class ValenceScene {
     this.studio.addCaster(this.latticeAtoms);
     this.latticeLines = new THREE.LineSegments(
       new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2 }),
+      new THREE.LineBasicMaterial({ color: 0x43484d, transparent: true, opacity: 0.2 }),
     );
     this.latticeLines.visible = false;
     this.latticeLines.frustumCulled = false;
@@ -472,7 +471,7 @@ export class ValenceScene {
     this.colors.clear();
     for (const e of this.elements) {
       this.table.set(e.z, e);
-      this.colors.set(e.z, new THREE.Color(e.color));
+      this.colors.set(e.z, new THREE.Color(pigment(e.z, e.color)));
     }
   }
 
@@ -1687,6 +1686,7 @@ export class ValenceScene {
   /** Stage mode: the canvas only displays. */
   setPassive(on: boolean) {
     this.passive = on;
+    this.studio.setPaper(on ? 0.008 : 1, false);
     this.dom.style.cursor = on ? "none" : "";
     if (on) this.cancelGesture();
   }
@@ -2093,8 +2093,8 @@ export class ValenceScene {
     area.lineTo(x(n - 1), h);
     area.lineTo(x(0), h);
     const fade = ctx.createLinearGradient(0, 0, 0, h);
-    fade.addColorStop(0, "rgba(84,234,210,0.35)");
-    fade.addColorStop(1, "rgba(84,234,210,0.03)");
+    fade.addColorStop(0, "rgba(50,65,80,0.35)");
+    fade.addColorStop(1, "rgba(50,65,80,0.03)");
     ctx.fillStyle = fade;
     ctx.fill(area);
     ctx.strokeStyle = SIGNAL;
@@ -2127,7 +2127,7 @@ export class ValenceScene {
     ctx.font = "600 11px system-ui";
     for (const i of [0, 4, 8].sort((a, b) => m[a + 2] - m[b + 2])) {
       const x = m[i], y = -m[i + 1];
-      const color = ["#ff8797", "#54ead2", "#7ab1ff"][i / 4];
+      const color = ["#954e47", "#496754", "#455f86"][i / 4];
       ctx.strokeStyle = ctx.fillStyle = color;
       ctx.beginPath();
       ctx.moveTo(0, 0);

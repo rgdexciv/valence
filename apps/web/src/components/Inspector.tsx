@@ -6,11 +6,11 @@ import { deleteSelection, getScene, ringFlip, setBondOrder, setCharge, setIsotop
 import { Icon, PointGroup, Row, Section } from "./ui";
 
 const TERMS: { label: string; color: string }[] = [
-  { label: "Bond stretch", color: "#54ead2" },
-  { label: "Angle bend", color: "#6ba7ff" },
-  { label: "Torsion", color: "#b297ff" },
-  { label: "Out of plane", color: "#ffc379" },
-  { label: "Steric clash", color: "#ff768b" },
+  { label: "Bond stretch", color: "#21262c" },
+  { label: "Angle bend", color: "#4c5660" },
+  { label: "Torsion", color: "#67727e" },
+  { label: "Out of plane", color: "#88939e" },
+  { label: "Steric clash", color: "#adb5bc" },
 ];
 
 export function Inspector() {
@@ -274,15 +274,15 @@ function Torsion({ profile, angle }: { profile: number[]; angle: number | null }
         <span className="num text-[12.5px]">{barrier > 99 ? "> 99" : barrier.toFixed(1)} kcal/mol</span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="mt-1 w-full" role="img" aria-label={`Energy against dihedral angle; barrier ${barrier.toFixed(1)} kilocalories per mole`}>
-        <line x1="0" y1={H - 6} x2={W} y2={H - 6} stroke="#ffffff3d" />
+        <line x1="0" y1={H - 6} x2={W} y2={H - 6} stroke="#1519214d" />
         {[0, 0.25, 0.5, 0.75, 1].map((f) => (
-          <line key={f} x1={f * W} y1={H - 9} x2={f * W} y2={H - 3} stroke="#ffffff3d" />
+          <line key={f} x1={f * W} y1={H - 9} x2={f * W} y2={H - 3} stroke="#1519214d" />
         ))}
-        <path d={d} fill="none" stroke="#54ead2" strokeWidth="1.6" strokeLinejoin="round" />
+        <path d={d} fill="none" stroke="#21262c" strokeWidth="1.6" strokeLinejoin="round" />
         {mark !== null && (
           <>
-            <line x1={mark} y1="2" x2={mark} y2={H - 6} stroke="#7cc4ff" strokeWidth="1.4" />
-            <circle cx={mark} cy={y(profile[Math.min(71, Math.max(0, Math.round(((angle! + 180) / 360) * 72)))])} r="3.4" fill="#7cc4ff" />
+            <line x1={mark} y1="2" x2={mark} y2={H - 6} stroke="#8e3838" strokeWidth="1.4" />
+            <circle cx={mark} cy={y(profile[Math.min(71, Math.max(0, Math.round(((angle! + 180) / 360) * 72)))])} r="3.4" fill="#8e3838" />
           </>
         )}
       </svg>
@@ -334,7 +334,7 @@ function Metal({ m }: { m: MetalCentre }) {
               const x0 = 150 - (l.orbitals * (w + gap) - gap) / 2;
               return (
                 <g key={l.label}>
-                  <text x="6" y={y(l.e) + 4} fill="#a9a9b1" fontSize="11.5" fontWeight="600">
+                  <text x="6" y={y(l.e) + 4} fill="#555e67" fontSize="11.5" fontWeight="600">
                     {l.label.replace(/2/g, "²")}
                   </text>
                   {Array.from({ length: l.orbitals }, (_, k) => {
@@ -344,8 +344,8 @@ function Metal({ m }: { m: MetalCentre }) {
                     return (
                       <g key={k}>
                         <line x1={x} y1={y(l.e)} x2={x + w} y2={y(l.e)} stroke="#84848d" strokeWidth="1.6" />
-                        {e >= 1 && <path d={`M${x + 10} ${y(l.e) - 2} v-11 m-3 3 l3 -3 l3 3`} stroke="#54ead2" strokeWidth="1.5" fill="none" />}
-                        {e === 2 && <path d={`M${x + 20} ${y(l.e) - 13} v11 m-3 -3 l3 3 l3 -3`} stroke="#54ead2" strokeWidth="1.5" fill="none" />}
+                        {e >= 1 && <path d={`M${x + 10} ${y(l.e) - 2} v-11 m-3 3 l3 -3 l3 3`} stroke="#21262c" strokeWidth="1.5" fill="none" />}
+                        {e === 2 && <path d={`M${x + 20} ${y(l.e) - 13} v11 m-3 -3 l3 3 l3 -3`} stroke="#21262c" strokeWidth="1.5" fill="none" />}
                       </g>
                     );
                   })}

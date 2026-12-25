@@ -68,6 +68,8 @@ uniform sampler2D uAo;
 uniform vec2 uRes;
 uniform vec2 uAoRes;
 uniform float uAoMix;
+uniform float uPaper;
+uniform float uDots;
 uniform float uSolid; // 0 on the drafting grid, 1 for a model
 varying vec2 vUv;
 
@@ -112,14 +114,9 @@ void main() {
   vec3 col = c.rgb;
   if (uAoMix > 0.01 && d < 1.0) col *= mix(1.0, occlusion(d), uAoMix);
   col = mix(col, neutral(col), uSolid);
-  // a trace of light on the backdrop keeps dark atoms off dead black
-  vec2 q = (vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
-  vec3 backdrop = vec3(0.002, 0.004, 0.008);
-  backdrop += vec3(0.005, 0.018, 0.029) * exp(-dot(q, q) * 5.8);
-  // Screen-space registration dots stay still while the model orbits. Fade out on the 2D grid.
-  vec2 dotPos = mod(gl_FragCoord.xy, 28.0) - 14.0;
-  float dots = 1.0 - smoothstep(0.25, 1.3, length(dotPos));
-  backdrop += vec3(0.014, 0.022, 0.029) * dots * uSolid;
+  vec2 dotPos = mod(gl_FragCoord.xy, 26.0) - 13.0;
+  float dots = 1.0 - smoothstep(0.2, 1.45, length(dotPos));
+  vec3 backdrop = vec3(uPaper - 0.25 * dots * uSolid * uDots);
   col += (1.0 - c.a) * backdrop;
   gl_FragColor = vec4(col, 1.0);
   #include <colorspace_fragment>

@@ -1,26 +1,26 @@
 @import "tailwindcss";
 
-/* Night studio surfaces. Mint marks interaction, CPK colours identify elements. */
-@theme inline {
+/* Keep the instrument surfaces neutral and reserve colour for the chemistry. */
+@theme {
   --font-sans: var(--font-ui), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-code), ui-monospace, "SFMono-Regular", monospace;
 
-  --color-ground: #070d15;
-  --color-panel: #0e141e;
-  --color-raised: #161f2c;
-  --color-raised-2: #202d3d;
-  --color-line: #abcbff21;
-  --color-line-strong: #abcbff38;
-  --color-ink: #edf4fb;
-  --color-ink-2: #b1bfd1;
-  --color-ink-3: #90a2b8;
-  --color-signal: #54ead2;
-  --color-alert: #ff8194;
+  --color-ground: #ffffff;
+  --color-panel: #f8f9fa;
+  --color-raised: #eff1f3;
+  --color-raised-2: #e4e7ea;
+  --color-line: #dfe2e5;
+  --color-line-strong: #c8cdd2;
+  --color-ink: #181b1f;
+  --color-ink-2: #424850;
+  --color-ink-3: #5b626a;
+  --color-signal: #15191e;
+  --color-alert: #b22b29;
 
-  --color-active: #123434;
-  --color-active-edge: #318f84;
-  --radius-ctl: 7px;
-  --radius-float: 12px;
+  --color-active: #e8ebee;
+  --color-active-edge: #a0a8af;
+  --radius-ctl: 4px;
+  --radius-float: 6px;
 
   --breakpoint-xl: 1240px;
 
@@ -31,7 +31,7 @@
 html,
 body {
   height: 100%;
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 body {
@@ -47,7 +47,7 @@ body {
 }
 
 ::selection {
-  background: #54ead24d;
+  background: #15191e4d;
 }
 
 /* Component classes live in the components layer so Tailwind utilities (hidden, xl:hidden,
@@ -61,10 +61,10 @@ body {
 
   /* Surfaces that float over the stage. */
   .float {
-    background: #111a26;
+    background: #ffffff;
     border: 1px solid var(--color-line-strong);
     border-radius: var(--radius-float);
-    box-shadow: 0 16px 48px -12px #000000;
+    box-shadow: 0 4px 16px -4px #14191f20;
   }
 
   .ctl {
@@ -102,7 +102,7 @@ body {
     cursor: not-allowed;
   }
   .ctl[data-on="true"] {
-    background: #163739;
+    background: #e3e7eb;
     color: var(--color-signal);
   }
   .ctl-quiet {
@@ -112,11 +112,11 @@ body {
   }
   .ctl-quiet[data-on="true"] {
     background: var(--color-signal);
-    color: #071e20;
+    color: #ffffff;
   }
   .ctl-solid {
     background: var(--color-signal);
-    color: #071e20;
+    color: #ffffff;
   }
 
   /* Tool rail */
@@ -127,7 +127,7 @@ body {
     gap: 4px;
     width: 52px;
     height: 52px;
-    border-radius: 9px;
+    border-radius: 3px;
     color: var(--color-ink-2);
     font-size: 11px;
     font-weight: 600;
@@ -142,7 +142,7 @@ body {
   }
   .tool[data-on="true"] {
     background: var(--color-signal);
-    color: #071e20;
+    color: #ffffff;
   }
 
   /* Periodic table and ring keys */
@@ -188,8 +188,8 @@ body {
       background: var(--color-raised-2);
     }
     .ctl-solid:not(:disabled):hover {
-      background: #8efae7;
-      color: #071e20;
+      background: #343a41;
+      color: #ffffff;
     }
     .row:hover {
       background: var(--color-raised);
@@ -201,7 +201,7 @@ body {
     min-height: 36px;
     padding: 0 11px;
     border-radius: var(--radius-ctl);
-    border: 1px solid #ffffff5c;
+    border: 1px solid #c7cdd1;
     background: var(--color-ground);
     color: var(--color-ink);
     font-size: 13px;
@@ -229,7 +229,7 @@ body {
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
-    scrollbar-color: #abcbff38 transparent;
+    scrollbar-color: #c8cdd2 transparent;
   }
 
   /* Labels drawn over the canvas */
@@ -254,13 +254,13 @@ body {
     border-radius: 999px;
     font-size: 12px;
     font-weight: 700;
-    color: #000000;
+    color: #ffffff;
     background: var(--color-ink);
-    box-shadow: 0 0 0 3px #00000080;
+    box-shadow: 0 0 0 3px #ffffffc0;
   }
   .tag-chip[data-kind="ez"] {
     color: var(--color-ink);
-    background: #000000;
+    background: #ffffff;
     box-shadow: 0 0 0 1.5px var(--color-ink);
   }
   .tag-read {
@@ -269,7 +269,7 @@ body {
     font-size: 13px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    color: #000000;
+    color: #ffffff;
     background: var(--color-signal);
   }
 
@@ -345,9 +345,8 @@ input[type="range"] {
     font-weight: 700;
     letter-spacing: -0.01em;
     color: var(--color-ink);
-    text-shadow:
-      0 0 3px #000000,
-      0 0 6px #000000;
+    background: #ffffffeb;
+    border: 1px solid #14191f26;
   }
   [data-stereo="false"] .tag-chip {
     display: none;
@@ -356,6 +355,13 @@ input[type="range"] {
   /* The stage: everything is sized in --u, a unit tied to the screen, so text reads the same
      from the back of a classroom on a 55-inch panel or a projector. */
   .stage {
+    --color-ground: #111317;
+    --color-ink: #ffffff;
+    --color-ink-2: #e6e7e9;
+    --color-ink-3: #bfc4cb;
+    --color-signal: #daebf5;
+    --color-line: #ffffff33;
+    color: var(--color-ink);
     --s: 1;
     --u: calc(min(1vw, 1.778vh) * var(--s));
     --label: calc(var(--u) * 1.15);
@@ -374,6 +380,7 @@ input[type="range"] {
   .stage[data-ground="graphite"] {
     background: radial-gradient(120% 90% at 50% 40%, #26262b 0%, #141417 60%, #0c0c0e 100%);
   }
+  .stage .tag-chip, .stage .tag-label, .stage .tag-read { color: #111317; }
   .stage .tag-chip {
     font-size: calc(var(--u) * 1);
     padding: calc(var(--u) * 0.3) calc(var(--u) * 0.6);
@@ -405,7 +412,7 @@ input[type="range"] {
   .st-card {
     padding: calc(var(--u) * 1) calc(var(--u) * 1.3);
     border-radius: calc(var(--u) * 0.9);
-    background: #111a26e0;
+    background: #ffffffe0;
     border: 1px solid var(--color-line-strong);
     backdrop-filter: blur(10px);
   }
@@ -417,7 +424,7 @@ input[type="range"] {
   }
   .st-v {
     font-size: calc(var(--u) * 1.45);
-    font-weight: 650;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
     line-height: 1.15;
   }
@@ -443,7 +450,7 @@ input[type="range"] {
     font-size: calc(var(--u) * 0.95);
     font-weight: 600;
     color: var(--color-ink-2);
-    background: #111a26cc;
+    background: #ffffffcc;
     border: 1px solid var(--color-line-strong);
   }
   .dot {
@@ -455,7 +462,7 @@ input[type="range"] {
   }
   .dot[data-state="live"] {
     background: var(--color-signal);
-    box-shadow: 0 0 0 0.22em #54ead233;
+    box-shadow: 0 0 0 0.22em #15191e33;
   }
   .dot[data-state="warn"] {
     background: var(--color-alert);
@@ -497,16 +504,16 @@ input[type="range"] {
 
   /* Presenter bar on the workbench */
   .present-bar {
-    background: #111a26f2;
+    background: #fffffff2;
     border: 1px solid var(--color-line-strong);
     border-radius: 999px;
-    box-shadow: 0 12px 36px -12px #000000;
+    box-shadow: 0 4px 16px #14191f12;
   }
   .seg {
     display: flex;
     gap: 2px;
     padding: 2px;
-    border-radius: 9px;
+    border-radius: 3px;
     background: var(--color-raised);
     border: 1px solid var(--color-line);
   }
@@ -523,7 +530,7 @@ input[type="range"] {
   }
   .seg > button[data-on="true"] {
     background: var(--color-signal);
-    color: #071e20;
+    color: #ffffff;
   }
   .switch {
     position: relative;
@@ -589,7 +596,7 @@ input[type="range"] {
   .mast { padding: 0 20px; }
   .brand {
     font-size: 21px;
-    font-weight: 800;
+    font-weight: 700;
     letter-spacing: -0.035em;
     gap: 9px;
     padding-right: 26px;
@@ -611,7 +618,7 @@ input[type="range"] {
     inset-inline: 6px;
     background: currentColor;
   }
-  .mast .ctl-solid { font-weight: 750; }
+  .mast .ctl-solid { font-weight: 600; }
   .mast .ctl-quiet { margin-right: 6px; }
   .mast svg:not(.brand svg), .camera-tools svg { width: 19px; height: 19px; }
 
@@ -641,19 +648,19 @@ input[type="range"] {
     color: var(--color-ink-3);
   }
   .tool-grid .tool[data-on="true"], .render-option[data-on="true"] {
-    background: var(--color-active);
-    color: var(--color-signal);
-    border-color: var(--color-active-edge);
+    background: var(--color-ink);
+    color: white;
+    border-color: var(--color-ink);
   }
   .element {
     height: 45px;
     padding-top: 9px;
     font-size: 15px;
     line-height: 1;
-    font-weight: 750;
-    color: color-mix(in srgb, var(--symbol), white 18%);
-    background: color-mix(in srgb, var(--element) 9%, var(--color-panel));
-    border-color: color-mix(in srgb, var(--element) 22%, var(--color-panel));
+    font-weight: 600;
+    color: var(--color-ink);
+    background: white;
+    border-color: var(--color-line);
   }
   .element > span {
     position: absolute;
@@ -668,7 +675,7 @@ input[type="range"] {
   .group-tabs {
     background: var(--color-ground);
     padding: 3px;
-    border-radius: 9px;
+    border-radius: 3px;
   }
   .group-tabs .ctl[data-on="true"] { background: var(--color-raised-2); color: var(--color-ink); }
   .grip {
@@ -699,9 +706,9 @@ input[type="range"] {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    color: #ffc379;
+    color: var(--color-ink-2);
     font-size: 12px;
-    font-weight: 650;
+    font-weight: 600;
   }
   .solver[data-settled="true"] { color: var(--color-signal); }
   .trace {
@@ -709,7 +716,7 @@ input[type="range"] {
       linear-gradient(90deg, var(--color-line) 1px, transparent 1px);
     background-size: 10% 25%;
   }
-  .inspector .num { font-weight: 650; }
+  .inspector .num { font-weight: 600; }
   .inspector li .num { font: 500 12px var(--font-mono); }
 
   .viewport { container-type: inline-size; }
@@ -742,14 +749,14 @@ input[type="range"] {
     right: 20px;
     display: grid;
     padding: 3px;
-    background: #101a26ed;
+    background: #fffffff2;
     border: 1px solid var(--color-line-strong);
-    border-radius: 11px;
+    border-radius: 5px;
   }
   .camera-tools .ctl { padding: 0; width: 35px; height: 35px; }
   .axes { position: absolute; bottom: 18px; left: 16px; width: 80px; height: 80px; }
   .ruler { bottom: 40px; right: 23px; }
-  .view-bar { bottom: 22px; padding: 5px; border-radius: 14px; }
+  .view-bar { bottom: 22px; padding: 5px; border-radius: 6px; }
   .view-bar .render-option {
     flex-direction: column;
     width: 68px;
@@ -758,7 +765,7 @@ input[type="range"] {
     gap: 4px;
     font-size: 11.5px;
     line-height: 1.1;
-    border-radius: 9px;
+    border-radius: 3px;
   }
   .render-option svg { width: 21px; height: 21px; }
   .view-bar > span { height: 30px; }
@@ -805,7 +812,7 @@ input[type="range"] {
     .workbench input.field { font-size: 16px; }
     .palette, .inspector {
       border-radius: 15px 15px 0 0;
-      box-shadow: 0 -18px 40px #03080f88;
+      box-shadow: 0 -18px 40px #03080f16;
     }
     .atlas-tabs { display: grid; grid-template-columns: 1fr 1fr; }
     .viewport:has(.lattice-return) :is(.axes, .ruler) { display: none; }

@@ -1,10 +1,10 @@
 import type { Metadata, Viewport } from "next";
-import { JetBrains_Mono, Manrope } from "next/font/google";
+import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import "./globals.css";
 
 // Greek is needed for α, β, δ, π and μ in the readouts
-const ui = Manrope({ variable: "--font-ui", subsets: ["latin", "greek"] });
-const code = JetBrains_Mono({ variable: "--font-code", subsets: ["latin"] });
+const ui = IBM_Plex_Sans({ variable: "--font-ui", subsets: ["latin", "greek"] });
+const code = IBM_Plex_Mono({ weight: ["400", "500", "600"], variable: "--font-code", subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: "Valence: sketch a molecule, fold it into 3D",
@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0d121a",
+  themeColor: "#ffffff",
   width: "device-width",
   initialScale: 1,
 };

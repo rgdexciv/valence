@@ -203,11 +203,7 @@ export const Icon = {
 export function Mark({ size = 30 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M4 5.5 12 19 20 5.5" fill="none" stroke="#54ead2" strokeWidth="3.3" />
-      <circle cx="4" cy="5.5" r="3.5" fill="#54ead2" />
-      <circle cx="20" cy="5.5" r="3.5" fill="#54ead2" />
-      <circle cx="12" cy="18" r="4.3" stroke="#0d121a" strokeWidth="1.3" fill="#54ead2" />
-      <circle cx="12" cy="7.5" r="2.5" fill="#f1f8ff" />
+      <path fill="currentColor" d="M0 3h5.6L12 15.8 18.4 3H24L14.3 22H9.7zM8 3h8l-4 8z" />
     </svg>
   );
 }

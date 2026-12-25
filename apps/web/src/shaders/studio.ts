@@ -1,6 +1,4 @@
-// The photographic studio every atom and bond is lit in: one large key softbox with real cast
-// shadows, two tall strip lights behind the subject for edges, and a dim room. Everything is
-// analytic and lives in view space, so the lights stay put while the molecule turns.
+// Broad overhead illumination with soft self-shadowing, fixed in view space.
 
 /** Direction to the key light in view space. Shared with the shadow camera. */
 export const KEY_LIGHT: [number, number, number] = [0.42, 0.72, 0.62];
@@ -38,45 +36,17 @@ float keyShadow() {
   return mix(1.0, lit / 12.0, uShadowMix * inside.x * inside.y * inside.z);
 }
 
-// a rectangular light seen along r: 1 inside, soft edges set by roughness
-float panel(vec3 r, vec3 dir, vec2 size, float soft) {
-  vec3 w = normalize(dir);
-  float d = dot(r, w);
-  if (d <= 0.0) return 0.0;
-  vec3 u = normalize(cross(vec3(0.0, 1.0, 0.0), w));
-  vec2 p = abs(vec2(dot(r, u), dot(r, cross(w, u))) / d) - size;
-  return (1.0 - smoothstep(-soft, soft, p.x)) * (1.0 - smoothstep(-soft, soft, p.y));
-}
-
-vec3 room(vec3 r, float soft, float sh) {
-  float up = 0.5 + 0.5 * r.y;
-  vec3 c = mix(vec3(0.012), vec3(0.11), up * up);
-  c += vec3(1.0, 0.985, 0.96) * 4.2 * panel(r, KEY, vec2(0.42, 0.3), soft) * mix(0.25, 1.0, sh);
-  c += vec3(0.34, 0.85, 1.0) * 2.8 * panel(r, vec3(-0.95, 0.12, -0.18), vec2(0.2, 1.3), soft);
-  c += vec3(0.54, 0.68, 1.0) * 1.8 * panel(r, vec3(0.96, -0.05, -0.28), vec2(0.14, 1.3), soft);
-  return c;
-}
-
 vec3 studio(vec3 base, vec3 n, vec3 v, float ao, float metal) {
   vec3 key = normalize(KEY);
-  float ndl = dot(n, key);
-  float sh = keyShadow();
-  float diff = max(ndl, 0.0) * sh;
-  float front = max(dot(n, v), 0.0);
-  float hemi = 0.5 + 0.5 * n.y;
-  // key, a broad fill from the camera side, and a little bounce from below
-  vec3 light = vec3(1.0, 0.985, 0.965) * diff * 1.32 + vec3(0.78, 0.88, 1.0) * (0.06 + 0.19 * front + 0.15 * hemi);
-  // A cool grazing light separates the unlit edges of neighbouring spheres.
-  vec3 rim = vec3(0.19, 0.58, 0.72) * pow(1.0 - front, 2.8) * (0.55 - 0.35 * n.x);
-  vec3 body = rim + pow(base, vec3(1.38)) * light * mix(0.78, 1.0, ao);
-
-  float f = pow(1.0 - front, 5.0);
-  vec3 r = reflect(-v, n);
-  vec3 coat = room(r, 0.115, sh) * (0.085 + 0.55 * f) * mix(0.5, 1.0, ao);
-  vec3 steel = room(r, 0.34, sh) * mix(base, vec3(1.0), f) * 0.95 + base * light * 0.34;
-  vec3 col = mix(body + coat, steel, metal);
-
-  float dist = length(vViewPos);
-  return col * mix(1.0, 0.42, smoothstep(uFog.x, uFog.y, dist));
+  float shade = keyShadow();
+  float diffuse = max(dot(n, key), 0.0) * shade;
+  float facing = max(dot(n, v), 0.0);
+  float fill = 0.28 + 0.13 * n.y + 0.13 * facing;
+  float sheen = pow(max(dot(n, normalize(key + v)), 0.0), mix(12.0, 32.0, metal));
+  vec3 col = base * (fill + diffuse * 0.64);
+  col += vec3(0.023 + sheen * mix(0.074, 0.25, metal) * shade);
+  col *= mix(0.72, 1.0, ao);
+  float fog = smoothstep(uFog.x, uFog.y, length(vViewPos));
+  return mix(col, vec3(0.58), fog * 0.18);
 }
 `;

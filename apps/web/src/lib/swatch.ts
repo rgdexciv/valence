@@ -3,18 +3,15 @@ export function cpk(color: number): string {
   return `#${color.toString(16).padStart(6, "0")}`;
 }
 
-/**
- * The element colour as text on a dark panel: unchanged when it is bright enough, otherwise
- * mixed towards white until it reaches 4.5:1 on the raised surface.
- */
+/** Keep coloured symbols legible on white or light-grey surfaces. */
 export function swatch(color: number): string {
-  const rgb = [(color >> 16) & 255, (color >> 8) & 255, color & 255].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
-  const lum = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
-  if (lum >= 0.21) return cpk(color);
-  const t = (0.215 - lum) / (1 - lum);
-  const out = rgb.map((v) => {
-    const c = v + (1 - v) * t;
-    return Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055));
-  });
-  return `rgb(${out.join(" ")})`;
+  return `color-mix(in srgb, ${cpk(color)} 38%, #14171a)`;
+}
+
+const pigments: Record<number, number> = {
+  1: 0xe3e4e6, 6: 0x44484e, 7: 0x4a69a0, 8: 0xb83c35, 16: 0xdca636, 17: 0x4b935d,
+};
+
+export function pigment(z: number, fallback: number) {
+  return pigments[z] ?? fallback;
 }
