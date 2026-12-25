@@ -216,3 +216,32 @@
 .presets summary { cursor: pointer; font-weight: 600; }
 .presets summary span { float: right; color: var(--color-ink-3); font: 12px var(--font-mono); }
 .presets p { font-size: 12px; color: var(--color-ink-2); margin: 8px 0; }
+
+/* Park display controls over the side panes so changes stay visible on the canvas. */
+@media (min-width: 768px) {
+  .workbench:is([data-mode=Analysis], [data-mode=Lattice]) .settings {
+    right: auto;
+    left: 0;
+    border-left: none;
+    border-right: 1px solid var(--color-line);
+    box-shadow: 5px 0 20px #1318210d;
+  }
+}
+@media (min-width: 768px) and (max-width: 1239px) {
+  [data-mode=Research] .bench:has(.settings[data-open=true]) .models { margin-right: 310px; }
+}
+@media (min-width: 768px) {
+  [data-mode=Lecture] .bench:has(.settings[data-open=true]) .models { margin-right: min(27vw, 326px); }
+}
+@media (max-width: 767px) {
+  .workbench .settings {
+    width: 100%;
+    top: auto;
+    height: 52%;
+    border: 0;
+    border-top: 1px solid var(--color-line-strong);
+    box-shadow: 0 -4px 16px #1318210a;
+  }
+  .bench:has(.settings[data-open=true]) .models { flex: 0 0 48%; }
+  .bench:has(.settings[data-open=true]) :is(.coordinates, .analysis-pane, .lecture, .divider, .view-bar, .axes, .ruler, .models > .sheet, .identity) { display: none; }
+}

@@ -95,5 +95,11 @@ test("all workspaces are reachable on a narrow phone", async ({ page }) => {
     await expect(page.getByTestId("canvas")).toBeInViewport({ ratio: 0.99 });
     await expect(page.getByTestId("open-present")).toBeInViewport({ ratio: 1 });
     await expect(page.getByTestId("view-orbital")).toBeInViewport({ ratio: 1 });
+    await page.getByRole("button", { name: "Display settings" }).click();
+    const sheet = page.getByRole("dialog", { name: "Display settings" });
+    await expect(sheet).toBeVisible();
+    const canvas = (await page.getByTestId("canvas").boundingBox())!;
+    expect(canvas.y + canvas.height).toBeLessThanOrEqual((await sheet.boundingBox())!.y + 1);
+    await page.getByRole("button", { name: "Close Display" }).click();
   }
 });
