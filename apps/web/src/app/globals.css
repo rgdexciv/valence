@@ -860,3 +860,12 @@ input[type="range"] {
 .settings select { width: 55%; padding: 5px 8px; }
 .workbench[data-scale=false] .ruler, .workbench[data-axes=false] .axes { display: none; }
 .workbench[data-mono=true] .tag-label { color: var(--color-ink) !important; }
+
+.structure { width: 100%; height: 100%; overflow: visible; }
+.structure g[role=button] { outline: none; cursor: pointer; }
+.structure g[role=button]:is(:hover, :focus-visible, [aria-pressed=true]) > circle {
+  fill: #ecf0f3;
+  stroke: #1b2129;
+  stroke-width: 1.5;
+}
+.sketch-preview { height: 125px; margin: -6px 0 12px; background: white; border: 1px solid var(--color-line); border-radius: 4px; }

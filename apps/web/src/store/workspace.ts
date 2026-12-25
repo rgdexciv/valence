@@ -2,6 +2,7 @@
 // this store holds what the interface shows (summary, selection, tool) and the actions that
 // drive the engine, then re-read it.
 
+import { snapshot, type Structure } from "@/lib/structure";
 import { create } from "zustand";
 import { type Armed, type Selection, type SceneListener, type Tool, ValenceScene, type ViewMode } from "@/canvas/scene";
 import { type CamPose, type CustomDef, DEFAULT_STAGE, ELEMENT_ARG, OPS, type Snapshot, type StageSettings } from "@/remote/protocol";
@@ -46,6 +47,7 @@ interface State {
   armed: Armed;
   ring: { n: number; aromatic: boolean };
   view: ViewMode;
+  structure: Structure | null;
   summary: Summary | null;
   pointGroup: string;
   smiles: string;
@@ -87,6 +89,7 @@ export const useWorkspace = create<State>(() => ({
   armed: { kind: "element", z: 6 },
   ring: { n: 6, aromatic: false },
   view: "sticks",
+  structure: null,
   summary: null,
   pointGroup: "-",
   smiles: "",
@@ -225,6 +228,7 @@ export function refresh(atRest = false) {
     nextCompare = { ...compare, rmsd, dE };
   }
   set({
+    structure: get().role === "solo" && summary.atoms ? snapshot(scene) : null,
     summary,
     smiles,
     title,

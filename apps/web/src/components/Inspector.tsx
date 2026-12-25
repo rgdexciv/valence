@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import type { MetalCentre } from "@/wasm/engine";
 import { deleteSelection, getScene, ringFlip, setBondOrder, setCharge, setIsotope, toggleDipole, useWorkspace } from "@/store/workspace";
+import { StructureDiagram } from "./StructureDiagram";
 import { Icon, PointGroup, Row, Section } from "./ui";
 
 const TERMS: { label: string; color: string }[] = [
@@ -27,6 +28,7 @@ export function Inspector() {
   const ready = useWorkspace((s) => s.ready);
   const latticeOn = useWorkspace((s) => s.latticeOn);
   const focus = useWorkspace((s) => s.focus);
+  const details = useRef<HTMLDivElement>(null);
   const trace = useRef<HTMLCanvasElement>(null);
 
   // re-attach when the panel opens too: a hidden canvas has no size to draw into
@@ -56,6 +58,13 @@ export function Inspector() {
             <p className="text-ink-2">Pick an element and click the grid, or paste a SMILES string below.</p>
           ) : (
             <>
+              {!flat && <div className="sketch-preview"><StructureDiagram /></div>}
+              {(atomInfo || bondInfo) && (
+                <button className="ctl ctl-quiet mb-3 w-full" onClick={() => details.current?.scrollIntoView({ block: "start" })}>
+                  {atomInfo ? `${atomInfo.name} · ${atomInfo.sym}${atomInfo.index + 1}` : "Selected bond"}
+                  <span className="ml-auto">Details ↓</span>
+                </button>
+              )}
               <div className="properties">
                 <div>Atoms<strong>{s.atoms}</strong></div>
                 <div>Bonds<strong>{s.bonds}</strong></div>
@@ -163,6 +172,7 @@ export function Inspector() {
           </>
         )}
 
+        <div ref={details} />
         {atomInfo && (
           <Section
             title={`Atom ${atomInfo.index + 1}`}
