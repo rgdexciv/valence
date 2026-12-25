@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import "./globals.css";
+import "./workspaces.css";
 
 // Greek is needed for α, β, δ, π and μ in the readouts
 const ui = IBM_Plex_Sans({ variable: "--font-ui", subsets: ["latin", "greek"] });

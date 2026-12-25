@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useLayout, sizes } from "@/store/layout";
 import { download } from "@/lib/download";
 import { defaults, type DisplaySettings, useDisplay } from "@/store/display";
 import { getScene, notify, setPanel, useWorkspace } from "@/store/workspace";
@@ -19,6 +20,7 @@ export function Slider({ label, value, unit, min, max, step = 1, onChange }: {
 
 export function Settings() {
   const d = useDisplay();
+  const layout = useLayout();
   const open = useWorkspace(s => s.panel === "settings");
   const lattice = useWorkspace(s => s.latticeOn);
   const flat = useWorkspace(s => s.flat) && !lattice;
@@ -44,9 +46,17 @@ export function Settings() {
   return (
     <Sheet open={open} from="right" label="Display settings" className="settings absolute inset-y-0 right-0 z-40 flex flex-col border-l border-line">
       <SheetHeader title="Display" onClose={() => setPanel("settings")}>
-        <button className="ctl" onClick={() => set(defaults)}>Reset</button>
+        <button className="ctl" onClick={() => { set(defaults); useLayout.setState({ ...sizes, drawing: true, legend: true }); }}>Reset</button>
       </SheetHeader>
       <div className="scroll min-h-0 flex-1">
+        {layout.mode === "Lecture" && !lattice && (
+          <section>
+            <h3>Lecture</h3>
+            <Slider label="Text size" min={80} max={150} step={5} value={layout.typeSize} unit="%" onChange={typeSize => useLayout.setState({ typeSize })} />
+            <label>Structure drawing<input type="checkbox" checked={layout.drawing} onChange={e => useLayout.setState({ drawing: e.target.checked })} /></label>
+            <label>Element counts<input type="checkbox" checked={layout.legend} onChange={e => useLayout.setState({ legend: e.target.checked })} /></label>
+          </section>
+        )}
         {!flat && <section>
           <h3>Model</h3>
           <Slider label="Atom radius" min={50} max={160} step={5} value={d.atoms} unit="%" onChange={atoms => set({ atoms })} />

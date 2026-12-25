@@ -23,7 +23,7 @@ export function AtlasDrawer() {
     return [...m.entries()];
   }, [data]);
 
-  const load = (smiles: string, title?: { name: string; formula: string }) => {
+  const load = (smiles: string, title?: { name: string; formula: string; note?: string }) => {
     if (loadSmiles(smiles, true, title)) setPanel("atlas");
   };
 
@@ -74,7 +74,7 @@ export function AtlasDrawer() {
                           {e.note && <span className="ml-2">{e.note}</span>}
                         </p>
                       </div>
-                      <button className="ctl ctl-quiet shrink-0 !min-h-8 text-[12.5px]" onClick={() => load(e.smiles, { name: e.name, formula: e.formula })} data-testid={`atlas-${e.id}`}>
+                      <button className="ctl ctl-quiet shrink-0 !min-h-8 text-[12.5px]" onClick={() => load(e.smiles, { name: e.name, formula: e.formula, note: e.note })} data-testid={`atlas-${e.id}`}>
                         Load into 3D
                       </button>
                     </li>

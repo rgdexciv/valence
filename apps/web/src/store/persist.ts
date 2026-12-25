@@ -5,6 +5,7 @@ const KV = "kv";
 const LIB = "library";
 
 export interface Title {
+  note?: string;
   name: string;
   formula: string;
   /** R/S and E/Z labels once the molecule has settled. */

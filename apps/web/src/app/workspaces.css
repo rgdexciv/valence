@@ -1,0 +1,179 @@
+/* Workspaces share one canvas. Only the surrounding instruments change. */
+.modes { display: flex; align-items: center; margin-right: 18px; }
+.mode-select { display: none; }
+.mast .brand { padding-right: 19px; margin-right: 12px; }
+.mast .ctl { padding-inline: 10px; }
+.mast { background: white; }
+.mast .modes .ctl { padding-inline: 14px; color: var(--color-ink-3); }
+.mast .modes .ctl[data-on=true] { color: var(--color-ink); }
+.mast .modes .ctl[data-on=true]::after { height: 3px; bottom: -13px; }
+[data-mode=Analysis] .mast {
+  background: #17191c;
+  --color-ink: white;
+  --color-ink-2: #eef0f2;
+  --color-ink-3: #c8cbcf;
+  --color-line: #45494d;
+  --color-line-strong: #45494d;
+  --color-raised: #303438;
+  --color-signal: white;
+  color: white;
+}
+[data-mode=Analysis] .mast .ctl-solid { color: #17191c; background: white; }
+[data-mode=Analysis] .mast .ctl[data-on=true]:not(nav *) { color: #16181b; }
+[data-mode=Analysis] .mast .mode-select { background: #282c30; color: white; }
+@media (min-width: 1240px) {
+  .workbench .palette { width: var(--tools); }
+  .workbench .inspector { width: var(--inspector); }
+}
+.divider {
+  position: relative;
+  flex: none;
+  z-index: 12;
+  width: 9px;
+  margin-inline: -4.5px;
+  touch-action: none;
+  cursor: col-resize;
+}
+.divider-table { height: 9px; width: auto; margin: -4.5px 0; cursor: row-resize; }
+.divider::after {
+  content: "";
+  position: absolute;
+  inset: calc(50% - 17px) 3px;
+  background: #adb4bb;
+  border-radius: 3px;
+}
+.divider-table::after { inset: 3px calc(50% - 17px); }
+.divider:is(:hover, :focus-visible, :active)::after { background: var(--color-ink); }
+@media (max-width: 1239px) {
+  .divider-tools, .divider-inspector { display: none; }
+  .mast .ctl { padding-inline: 7px; }
+  .mast .modes .ctl { padding-inline: 9px; }
+  .modes { margin-right: 6px; }
+}
+@media (max-width: 1080px) {
+  .modes { display: none; }
+  .mode-select {
+    display: block;
+    min-height: 36px;
+    padding-inline: 8px;
+    background: #f6f7f8;
+    border: 1px solid var(--color-line);
+    border-radius: 4px;
+    margin-right: 6px;
+    font: 600 13px var(--font-sans);
+  }
+}
+@media (max-width: 767px) {
+  .mast .brand { padding-right: 0; margin-right: auto; }
+  .mast .ctl { padding-inline: 0; }
+  .workbench:is([data-mode=Research], [data-mode=Lattice]) .models { flex-direction: column-reverse; }
+}
+@media (max-width: 520px) {
+  .mast .brand span { display: none; }
+  .mast .brand { margin-right: 6px; }
+  .mast .ctl { width: clamp(29px, 9.5vw, 39px); }
+  .mast .ml-auto { gap: 0; margin-left: auto; }
+  .mode-select { width: clamp(84px, 25vw, 102px); padding-inline: 3px; font-size: 12px; margin-right: 1px; }
+}
+
+/* Linked structure, geometry readout and coordinate sheet */
+.analysis-pane, .coordinates { display: flex; flex-direction: column; min-height: 0; }
+.analysis-pane { width: var(--diagram); border-right: 1px solid var(--color-line-strong); }
+.pane-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 4px 15px;
+  min-height: 42px;
+  border-bottom: 1px solid var(--color-line);
+}
+.pane-head h2 { font-size: 13px; font-weight: 600; margin-right: auto; }
+.pane-head h2 span { font: 12px var(--font-mono); margin-left: 8px; color: var(--color-ink-3); }
+.pane-head select {
+  border: 1px solid var(--color-line-strong);
+  padding: 4px 7px;
+  border-radius: 4px;
+  font-size: 12px;
+  background: white;
+  cursor: pointer;
+}
+.pane-head label { display: flex; gap: 6px; align-items: center; accent-color: #191b1e; font-size: 12px; }
+.diagram-paper {
+  flex: 1;
+  min-height: 0;
+  padding: 3%;
+  background-image: radial-gradient(#d9dce0 .7px, transparent .9px);
+  background-size: 18px 18px;
+}
+.reading {
+  padding: 5px 16px;
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--color-ink-2);
+  border-top: 1px solid var(--color-line);
+}
+.reading strong { margin-left: auto; font: 600 15px var(--font-mono); color: var(--color-ink); white-space: nowrap; }
+.coordinates { height: var(--table); border-top: 1px solid var(--color-line-strong); }
+.coordinates .scroll { min-height: 0; overflow: auto; scroll-padding-top: 34px; }
+.coordinates table { width: 100%; font-size: 12px; white-space: nowrap; text-align: left; }
+.coordinates th, .coordinates td {
+  padding: 5px 20px;
+  border-right: 1px solid var(--color-line);
+  border-bottom: 1px solid var(--color-line);
+}
+.coordinates th { position: sticky; top: 0; background: #f2f3f5; font-weight: 500; color: var(--color-ink-2); }
+.coordinates :is(th,td):nth-child(n+4) { text-align: right; }
+.coordinates td:nth-child(n+4) { font: 400 12px var(--font-mono); }
+.coordinates td button { font-weight: 600; }
+.coordinates tbody tr { cursor: pointer; }
+.coordinates tbody tr:hover { background: var(--color-raised); }
+.coordinates tr[data-selected=true] { background: #dde5ec; box-shadow: inset 3px 0 #22282f; }
+[data-mode=Analysis] .identity h1 { font-size: 20px; }
+[data-mode=Analysis] .view-bar { bottom: 12px; padding: 3px; }
+[data-mode=Analysis] .render-option { height: 42px; gap: 2px; }
+[data-mode=Analysis] .render-option svg { width: 17px; height: 17px; }
+
+/* Lecture page */
+.lecture { width: var(--slide); padding: 4vh 2.4vw 4vh 3.6vw; display: flex; flex-direction: column; }
+.lecture-content { margin-block: auto; overflow-wrap: anywhere; }
+.lecture h1 { font: 400 calc(clamp(34px, 4vw, 78px) * var(--type))/1.07 Georgia, serif; letter-spacing: -.045em; }
+.lecture-meta { display: flex; font-size: calc(16px * var(--type)); align-items: center; margin-block: 18px; }
+.lecture-meta span + span { margin-left: 14px; border-left: 1px solid #87898b; padding-left: 14px; }
+.lecture-meta .sr-only + span { border: none; margin: 0; padding: 0; }
+.plate { height: clamp(120px, 28vh, 360px); margin-block: 20px; }
+.legend { display: flex; flex-wrap: wrap; gap: 9px 18px; margin-block: 22px; }
+.legend li { display: flex; align-items: center; gap: 7px; font-size: calc(13px * var(--type)); }
+.legend i { width: 12px; height: 12px; border: 1px solid #171a2220; border-radius: 50%; }
+.legend b { font: 500 .95em var(--font-mono); }
+.selected-atom { padding: 8px; background: var(--color-panel); font-size: calc(14px * var(--type)); }
+.caption { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--color-line-strong); }
+.caption p { margin-top: 8px; white-space: pre-wrap; font-size: calc(17px * var(--type)); font-weight: 400; line-height: 1.55; }
+.caption textarea { width: 100%; height: auto; padding: 8px; font-size: 16px; margin: 6px 0; }
+[data-mode=Lecture] .divider-slide:not(:hover, :focus-visible)::after { opacity: .38; }
+[data-mode=Lecture] .smiles-bar { background: white; }
+@media (max-width: 767px) {
+  [data-mode=Lecture] .models, [data-mode=Analysis] .models { flex-direction: column; }
+  .divider-slide, .divider-diagram { display: none; }
+  .analysis-pane { width: 100%; height: 28%; min-height: 105px; display: grid; grid-template-columns: 42% 58%; grid-template-rows: 40px 1fr; border: 0; border-bottom: 1px solid var(--color-line); }
+  .analysis-pane .diagram-paper { grid-row: 1/3; grid-column: 1; }
+  .analysis-pane .reading { grid-column: 2; flex-wrap: wrap; padding: 2px 8px; gap: 4px; }
+  .reading strong { font-size: 12px; margin: 0; }
+  .reading .ctl { min-height: 26px; padding-inline: 4px; }
+  .pane-head { min-height: 36px; padding: 2px 6px; gap: 6px; }
+  .pane-head h2 { font-size: 12px; }
+  .pane-head h2 span { display: none; }
+  .pane-head select, .pane-head .ctl { padding-inline: 4px; font-size: 12px; }
+  .coordinates { max-height: 35%; }
+  .coordinates :is(th,td) { padding: 5px 10px; }
+  .lecture { width: 100%; height: 33%; padding: 16px; border-bottom: 1px solid var(--color-line); }
+  .lecture-content { position: relative; }
+  .lecture h1 { font-size: calc(26px * var(--type)); max-width: 72%; }
+  .lecture-meta { font-size: calc(13px * var(--type)); margin-block: 6px; }
+  .plate { position: absolute; margin: 0; right: 0; top: -6px; width: 25%; height: 66px; }
+  .legend { margin-block: 14px; gap: 6px; }
+  .caption { margin-top: 6px; padding-top: 3px; }
+  .caption p { font-size: calc(14px * var(--type)); margin-top: 0; }
+}

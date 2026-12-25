@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, type CSSProperties } from "react";
 import { Viewport } from "@/canvas/Viewport";
 import { deleteSelection, fold, frame, setPanel, setTool, unfold, useWorkspace } from "@/store/workspace";
 import { AtlasDrawer } from "./AtlasDrawer";
@@ -9,6 +9,10 @@ import { Inspector } from "./Inspector";
 import { CustomElementDialog, LatticePanel, OrbitalPanel, Toast } from "./Panels";
 import { PeriodicTable } from "./PeriodicTable";
 import { SmilesBar } from "./SmilesBar";
+import { Divider } from "./Divider";
+import { AnalysisPane, Coordinates } from "./Analysis";
+import { Lecture } from "./Lecture";
+import { useLayout } from "@/store/layout";
 import { Settings } from "./Settings";
 import { useDisplay } from "@/store/display";
 import { TopBar } from "./TopBar";
@@ -19,6 +23,18 @@ import { PresentPanel } from "./present/PresentPanel";
 import { startController } from "@/remote/controller";
 
 export default function Workbench() {
+  const layout = useLayout();
+  const focus = useWorkspace(s => s.focus);
+  const lattice = useWorkspace(s => s.latticeOn);
+  const mode = lattice ? "Lattice" : layout.mode;
+  const research = mode === "Research";
+  const analysis = mode === "Analysis" && !focus;
+  const lecture = mode === "Lecture" && !focus;
+  const style = {
+    "--tools": layout.tools + "px", "--inspector": layout.inspector + "px",
+    "--diagram": layout.diagram + "%", "--table": layout.table + "%",
+    "--slide": layout.slide + "%", "--type": layout.typeSize / 100,
+  } as CSSProperties;
   const display = useDisplay();
   const ready = useWorkspace((s) => s.ready);
 
@@ -33,6 +49,7 @@ export default function Workbench() {
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const s = useWorkspace.getState();
+      if (useLayout.getState().mode !== "Research" && ["Delete", "Backspace", "b", "e", "t", "a"].includes(e.key)) return;
       switch (e.key) {
         case "Delete":
         case "Backspace":
@@ -40,7 +57,7 @@ export default function Workbench() {
           break;
         case "Escape":
           if (s.panel) setPanel(s.panel);
-          else useWorkspace.setState({ dockOpen: false, inspectorOpen: false });
+          else useWorkspace.setState({ dockOpen: false, inspectorOpen: false, focus: false });
           break;
         case "f":
         case "F":
@@ -79,21 +96,31 @@ export default function Workbench() {
   }, []);
 
   return (
-    <main data-scale={display.scale} data-axes={display.axes} data-stereo={display.stereo} data-mono={display.monochrome} className="workbench fixed inset-0 grid grid-cols-[minmax(0,1fr)] bg-ground">
+    <main style={style} data-mode={mode} data-focus={focus} data-scale={display.scale} data-axes={display.axes} data-stereo={display.stereo} data-mono={display.monochrome} className="workbench fixed inset-0 grid grid-cols-[minmax(0,1fr)] bg-ground">
       <TopBar />
-      <div className="relative flex min-h-0 max-md:flex-col-reverse">
-        <ToolRail />
-        <Dock />
-        <LatticePanel />
-        <div className="viewport relative min-w-0 flex-1">
-          <Viewport />
-          {ready && <SceneControls />}
-          <PresentBar />
-          <OrbitalPanel />
-          <ViewBar />
-          <Toast />
+      <div className="bench relative flex min-h-0 flex-col">
+        <div className="models relative flex min-h-0 flex-1">
+          {research && <ToolRail />}
+          {research && <Dock />}
+          {research && !focus && <Divider pane="tools" />}
+          <LatticePanel />
+          {analysis && <AnalysisPane />}
+          {analysis && <Divider pane="diagram" />}
+          {lecture && <Lecture />}
+          {lecture && <Divider pane="slide" />}
+          <div className="viewport relative min-w-0 flex-1">
+            <Viewport />
+            {ready && <SceneControls />}
+            <PresentBar />
+            <OrbitalPanel />
+            <ViewBar />
+            <Toast />
+          </div>
+          {research && !focus && <Divider pane="inspector" />}
+          {research && <Inspector />}
         </div>
-        <Inspector />
+        {analysis && <Divider pane="table" />}
+        {analysis && <Coordinates />}
         <PeriodicTable />
         <AtlasDrawer />
         <PresentPanel />
