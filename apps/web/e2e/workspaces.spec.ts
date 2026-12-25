@@ -103,3 +103,52 @@ test("all workspaces are reachable on a narrow phone", async ({ page }) => {
     await page.getByRole("button", { name: "Close Display" }).click();
   }
 });
+
+test("graph paper follows zoom, saves the background and leaves Lecture clean", async ({ page }) => {
+  await ready(page);
+  const ruler = page.getByRole("img", { name: "Scale bar" });
+  const width = async () => (await ruler.boundingBox())!.width;
+  const graph = (on: boolean) => expect(ruler).toHaveAttribute("data-graph", String(on));
+  await graph(true);
+  const initial = await width();
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await expect.poll(width).not.toBe(initial);
+  await page.keyboard.press("g");
+  await graph(false);
+  await page.keyboard.press("g");
+  await graph(true);
+  await page.getByRole("button", { name: "Lecture", exact: true }).click();
+  await graph(false);
+  await page.getByRole("button", { name: "Research", exact: true }).click();
+  await graph(true);
+  const display = page.getByRole("button", { name: "Display settings" });
+  await display.click();
+  const chooser = page.getByRole("combobox", { name: "Background" });
+  await chooser.selectOption("dots");
+  const contrast = page.getByRole("slider", { name: "Grid contrast" });
+  await contrast.press("ArrowRight");
+  await page.reload();
+  await expect(page.getByTestId("unfold")).toBeVisible();
+  await display.click();
+  await expect(chooser).toHaveValue("dots");
+  await expect(contrast).toHaveValue("55");
+  await chooser.selectOption("plain");
+  await graph(false);
+});
+
+test("SMILES help opens on a phone without editing the model or capturing text shortcuts", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await ready(page);
+  const smiles = page.getByTestId("smiles");
+  const value = await smiles.inputValue();
+  await page.getByRole("button", { name: "What is SMILES?" }).click();
+  const help = page.getByRole("note", { name: "About SMILES" });
+  await expect(help).toBeInViewport({ ratio: 1 });
+  await expect(help).toContainText("ethanol");
+  await page.keyboard.press("Escape");
+  await expect(help).toBeHidden();
+  await expect(smiles).toHaveValue(value);
+  await smiles.fill("[Mg]");
+  await smiles.press("g");
+  await expect(page.getByRole("img", { name: "Scale bar" })).toHaveAttribute("data-graph", "true");
+});

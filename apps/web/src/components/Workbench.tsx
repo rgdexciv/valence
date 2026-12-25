@@ -60,6 +60,8 @@ export default function Workbench() {
           deleteSelection();
           break;
         case "Escape":
+          // Let the browser dismiss native help before closing the underlying panel.
+          if (document.querySelector(":popover-open")) return;
           if (s.panel) setPanel(s.panel);
           else useWorkspace.setState({ dockOpen: false, inspectorOpen: false, focus: false });
           break;
