@@ -171,6 +171,12 @@ export class ValenceScene {
   private trace = new Float32Array(240);
   private traceLen = 0;
   private traceCanvas: HTMLCanvasElement | null = null;
+  private instrumentView: {
+    scale: (width: number, height: number, pitch: number, length: number) => void;
+    point: (source: string, xyz: THREE.Vector3 | null, x?: number, y?: number) => void;
+  } | null = null;
+  private pointer: { x: number; y: number } | null = null;
+  private pointerChanged = false;
   private scaleEl: HTMLElement | null = null;
   private stageCentre = new THREE.Vector3();
   private stageRadius = 1;
@@ -749,6 +755,11 @@ export class ValenceScene {
       this.studio.render(this.scene, this.over, this.camera, this.stageCentre, this.stageRadius, this.latticeOn ? 1 : 1 - this.shared.uFlat.value);
       this.placeTags();
       this.drawAxes();
+      this.pointerChanged = true;
+    }
+    if (this.pointerChanged && this.instrumentView) {
+      this.pointerChanged = false;
+      this.readPointer();
     }
   };
 
@@ -810,7 +821,7 @@ export class ValenceScene {
     const w = Math.max(this.dom.clientWidth, 1);
     const h = Math.max(this.dom.clientHeight, 1);
     const ins = this.insets;
-    const above = ins ? ins.top * h : Math.min(94, h * 0.18);
+    const above = ins ? ins.top * h : Math.min(94, h * (this.instrumentView ? 0.22 : 0.18));
     // on a phone the orbital panel takes the lower half of the stage
     const below = ins ? ins.bottom * h : this.view === "orbital" && w < 768 ? Math.min(384, h * 0.52) : Math.min(106, h * 0.22);
     const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
@@ -1445,6 +1456,10 @@ export class ValenceScene {
   };
 
   private onMove = (ev: PointerEvent) => {
+    if (this.instrumentView) {
+      this.pointer = { x: ev.clientX, y: ev.clientY };
+      this.pointerChanged = true;
+    }
     if (this.passive || this.latticeOn || this.unfolding) return;
     const d = this.down;
     if (!d) {
@@ -1707,6 +1722,8 @@ export class ValenceScene {
   }
 
   private onLeave = () => {
+    this.pointer = null;
+    this.pointerChanged = true;
     if (!this.down && (this.hoverAtom >= 0 || this.hoverBond >= 0)) {
       this.hoverAtom = -1;
       this.hoverBond = -1;
@@ -2253,6 +2270,40 @@ export class ValenceScene {
 
   // ------------------------------------------------------------------ scale bar
 
+  attachInstruments(view: ValenceScene["instrumentView"]) {
+    this.instrumentView = view;
+    this.pointer = null;
+    this.dirty = true;
+  }
+
+  /** Unproject onto the target plane, unless the picking ray hits an actual atom.
+   * The ruler axes stay in screen space even when the molecule rotates. */
+  private readPointer() {
+    const view = this.instrumentView;
+    if (!view) return;
+    const isSketch = this.flat && !this.latticeOn;
+    const atom = (i: number, x?: number, y?: number) => {
+      const symbol = this.info(this.views.elements[i]).sym;
+      view.point(`${symbol}${i + 1}`, this.pos(i), x, y);
+    };
+    if (this.pointer) {
+      const r = this.dom.getBoundingClientRect();
+      const x = this.pointer.x - r.left, y = this.pointer.y - r.top;
+      if (x >= 0 && y >= 0 && x < r.width && y < r.height) {
+        const ray = this.ray(this.pointer.x, this.pointer.y);
+        const hit = this.latticeOn ? -1 : this.pickAtom(ray);
+        if (hit >= 0) return atom(hit, x, y);
+        if (isSketch) return view.point("Sketch", this.onGrid(ray), x, y);
+        const normal = this.camera.getWorldDirection(new THREE.Vector3());
+        const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, this.controls.target);
+        return view.point("Focus plane", ray.intersectPlane(plane, new THREE.Vector3()), x, y);
+      }
+    }
+    // A tap or a table selection stays readable after the pointer leaves the canvas.
+    if (!this.latticeOn && this.selAtom >= 0 && this.selAtom < this.views.atoms) return atom(this.selAtom);
+    view.point("View centre", this.controls.target);
+  }
+
   attachScale(el: HTMLElement | null) {
     this.scaleEl = el;
     this.dirty = true;
@@ -2266,12 +2317,13 @@ export class ValenceScene {
     if (this.flat) this.tagLayer.style.setProperty("--atom", `${THREE.MathUtils.clamp(px * 0.3, 13, 34).toFixed(1)}px`);
     // Share a 1–2–5 interval with the shader, even when the ruler is hidden.
     const graph = this.gridStrength !== 0 && (!this.flat || this.latticeOn);
-    const minWidth = graph ? 82 : 44;
+    const minWidth = graph || this.instrumentView ? 82 : 44;
     const target = minWidth / px;
     const unit = 10 ** Math.floor(Math.log10(target));
     const len = Number(((target <= unit ? 1 : target <= 2 * unit ? 2 : target <= 5 * unit ? 5 : 10) * unit).toPrecision(2));
     const width = len * px;
     this.studio.setGridSpacing(width);
+    this.instrumentView?.scale(this.dom.clientWidth, this.dom.clientHeight, width, len);
     if (!el) return;
     el.dataset.graph = String(graph);
     el.style.width = `${width.toFixed(1)}px`;

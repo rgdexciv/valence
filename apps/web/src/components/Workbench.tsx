@@ -5,6 +5,7 @@ import { Viewport } from "@/canvas/Viewport";
 import { deleteSelection, fold, frame, getScene, setPanel, setTool, unfold, useWorkspace } from "@/store/workspace";
 import { AtlasDrawer } from "./AtlasDrawer";
 import { Dock, ToolRail } from "./Dock";
+import { Instruments } from "./Instruments";
 import { Inspector } from "./Inspector";
 import { CustomElementDialog, LatticePanel, OrbitalPanel, Toast } from "./Panels";
 import { PeriodicTable } from "./PeriodicTable";
@@ -70,6 +71,15 @@ export default function Workbench() {
           if (s.flat) fold();
           else unfold();
           break;
+        case "r":
+        case "R":
+        case "c":
+        case "C": {
+          if (e.repeat || (!s.latticeOn && useLayout.getState().mode === "Lecture")) return;
+          const key = e.key.toLowerCase() === "r" ? "rulers" : "coordinates";
+          useDisplay.setState({ [key]: !useDisplay.getState()[key] });
+          break;
+        }
         case "g":
         case "G": {
           if (e.repeat || (s.flat && !s.latticeOn)) return;
@@ -124,13 +134,16 @@ export default function Workbench() {
           {analysis && <Divider pane="diagram" />}
           {lecture && <Lecture />}
           {lecture && <Divider pane="slide" />}
-          <div className="viewport relative min-w-0 flex-1">
-            <Viewport />
-            {ready && <SceneControls />}
-            <PresentBar />
-            <OrbitalPanel />
-            <ViewBar />
-            <Toast />
+          <div className="viewport relative min-w-0 flex-1" data-rulers={ready && !lecture && display.rulers} data-coordinates={ready && !lecture && display.coordinates}>
+            <div className="model-area">
+              <Viewport />
+              {ready && <SceneControls />}
+              <PresentBar />
+              <OrbitalPanel />
+              <ViewBar />
+              <Toast />
+              {ready && !lecture && <Instruments rulers={display.rulers} coordinates={display.coordinates} />}
+            </div>
           </div>
           {research && !focus && <Divider pane="inspector" />}
           {research && <Inspector />}

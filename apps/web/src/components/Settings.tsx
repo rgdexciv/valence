@@ -41,7 +41,7 @@ export function Settings() {
     }
   }
 
-  function toggle(key: "hydrogens" | "monochrome" | "axes" | "scale" | "stereo", label: string) {
+  function toggle(key: "hydrogens" | "monochrome" | "axes" | "rulers" | "coordinates" | "scale" | "stereo", label: string) {
     return <label>{label}<input type="checkbox" checked={d[key]} onChange={e => set({ [key]: e.target.checked })} /></label>;
   }
 
@@ -95,6 +95,11 @@ export function Settings() {
               Press <kbd>G</kbd> to toggle the grid.
               {d[gridKey] && d.pattern === "lines" && " Each large square spans one scale bar at the camera’s focus depth."}
             </p>
+          </>}
+          {(layout.mode !== "Lecture" || lattice) && <>
+            {toggle("rulers", "Edge rulers (R)")}
+            {toggle("coordinates", "Cursor coordinates (C)")}
+            <p className="mb-2 text-xs text-ink-3">Rulers show distances from the view centre. XYZ shows the atom centre or the point on the focus plane in Å.</p>
           </>}
           {toggle("axes", "Orientation axes")}
           {toggle("scale", "Scale bar")}

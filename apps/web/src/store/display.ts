@@ -11,6 +11,8 @@ export const defaults = {
   lectureGrid: false,
   pattern: "lines" as "lines" | "dots",
   contrast: 50,
+  rulers: true,
+  coordinates: true,
   axes: true,
   scale: true,
   stereo: true,
