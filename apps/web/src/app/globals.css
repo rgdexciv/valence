@@ -786,6 +786,12 @@ input[type="range"] {
   @container (max-width: 372px) {
     .view-bar .render-option { font-size: 10.5px; }
   }
+  .atlas-tabs { display: flex; }
+  @media (min-width: 768px) and (max-width: 900px) {
+    .mast { padding: 0 12px; }
+    .brand { padding-right: 12px; margin-right: 8px; }
+    .mast .ctl { padding-inline: 9px; }
+  }
   @media (max-width: 767px) {
     .workbench { grid-template-rows: 54px minmax(0, 1fr) 54px; }
     .mast { padding: 0 9px; }
@@ -802,10 +808,17 @@ input[type="range"] {
       box-shadow: 0 -18px 40px #03080f88;
     }
     .atlas-tabs { display: grid; grid-template-columns: 1fr 1fr; }
+    .viewport:has(.lattice-return) :is(.axes, .ruler) { display: none; }
+    .viewport:has(.present-bar) .camera-tools { top: 64px; }
   }
   @media (max-width: 355px) {
     .brand span { display: none; }
     .mast .ctl { width: 36px; }
+  }
+  @media (min-width: 1240px) and (max-height: 930px) {
+    .palette section { padding-block: 14px; }
+    .palette section > div:first-child { margin-bottom: 8px; }
+    .tool-grid .tool { height: 53px; }
   }
   @media (max-height: 540px) {
     .axes, .ruler { display: none; }

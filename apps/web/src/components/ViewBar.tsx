@@ -24,7 +24,7 @@ export function ViewBar() {
   let body: React.ReactNode;
   if (latticeOn) {
     body = (
-      <button className="ctl" onClick={() => setLattice(null)}>
+      <button className="ctl max-md:hidden" onClick={() => setLattice(null)}>
         Back to molecule
       </button>
     );
@@ -48,9 +48,9 @@ export function ViewBar() {
           {VIEWS.map((v) => {
             const Glyph = Icon[v.id];
             return (
-            <button key={v.id} className="ctl render-option max-sm:text-[12px]" data-on={view === v.id} aria-pressed={view === v.id} title={v.hint} onClick={() => setView(v.id)} data-testid={`view-${v.id}`}>
-              <Glyph />{v.label}
-            </button>
+              <button key={v.id} className="ctl render-option max-sm:text-[12px]" data-on={view === v.id} aria-pressed={view === v.id} title={v.hint} onClick={() => setView(v.id)} data-testid={`view-${v.id}`}>
+                <Glyph />{v.label}
+              </button>
             );
           })}
         </div>
@@ -58,5 +58,5 @@ export function ViewBar() {
     );
   }
   // keyed by mode, so the fold button never morphs into a different control
-  return <div key={latticeOn ? "lattice" : flat ? "flat" : "model"} className="view-bar float enter absolute bottom-4 left-1/2 z-20 flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center p-1">{body}</div>;
+  return <div key={latticeOn ? "lattice" : flat ? "flat" : "model"} className={`view-bar ${latticeOn ? "lattice-return max-md:hidden" : ""} float enter absolute bottom-4 left-1/2 z-20 flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center p-1`}>{body}</div>;
 }

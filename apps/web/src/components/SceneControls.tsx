@@ -50,7 +50,7 @@ export function SceneControls() {
           </button>
         )}
       </div>
-      <canvas ref={axes} className="axes pointer-events-none" aria-label="Model orientation" role="img" width="160" height="160" />
+      <canvas ref={axes} className={`axes pointer-events-none ${!lattice && !summary?.atoms ? "hidden" : ""}`} aria-label="Model orientation" role="img" width="160" height="160" />
     </>
   );
 }

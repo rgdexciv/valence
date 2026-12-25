@@ -56,7 +56,8 @@ export function TopBar() {
           data-on={dockOpen}
           aria-pressed={dockOpen}
           aria-label="Elements and tools"
-          onClick={() => useWorkspace.setState({ dockOpen: !dockOpen, inspectorOpen: false })}
+          title="Elements and tools"
+          onClick={() => useWorkspace.setState({ panel: null, dockOpen: !dockOpen, inspectorOpen: false })}
         >
           <Icon.dock />
         </button>
@@ -66,7 +67,8 @@ export function TopBar() {
           data-on={inspectorOpen}
           aria-pressed={inspectorOpen}
           aria-label="Inspector"
-          onClick={() => useWorkspace.setState({ inspectorOpen: !inspectorOpen, dockOpen: false })}
+          title="Inspector"
+          onClick={() => useWorkspace.setState({ panel: null, inspectorOpen: !inspectorOpen, dockOpen: false })}
         >
           <Icon.panel />
         </button>

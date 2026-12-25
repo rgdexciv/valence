@@ -37,6 +37,7 @@ export default function Workbench() {
           break;
         case "Escape":
           if (s.panel) setPanel(s.panel);
+          else useWorkspace.setState({ dockOpen: false, inspectorOpen: false });
           break;
         case "f":
         case "F":
@@ -77,7 +78,7 @@ export default function Workbench() {
   return (
     <main className="workbench fixed inset-0 grid grid-cols-[minmax(0,1fr)] bg-ground">
       <TopBar />
-      <div className="relative flex min-h-0">
+      <div className="relative flex min-h-0 max-md:flex-col-reverse">
         <ToolRail />
         <Dock />
         <LatticePanel />

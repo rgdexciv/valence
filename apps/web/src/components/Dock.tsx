@@ -57,7 +57,7 @@ function Tools({ rail = false }: { rail?: boolean }) {
   });
 }
 
-/** Tool rail: always at hand from tablet width up. Phones get the same tools in the palette. */
+/** Tablets keep the tools in a rail when the full palette is closed. */
 export function ToolRail() {
   const hidden = useWorkspace((s) => s.latticeOn);
   if (hidden) return null;
@@ -89,12 +89,12 @@ export function Dock() {
     >
       <div className="scroll min-h-0 flex-1">
         <section className="px-4 py-4">
-          <h2 className="label mb-3">Tools</h2>
-          <div className="tool-grid" role="group" aria-label="Editing tools">
+          <h2 className="label mb-3 md:max-xl:hidden">Tools</h2>
+          <div className="tool-grid md:max-xl:hidden" role="group" aria-label="Editing tools">
             <Tools />
           </div>
           <p className="mt-3 text-[12.5px] leading-[1.5] text-ink-2">{HINTS[tool][flat ? 0 : 1]}</p>
-          <button className="ctl ctl-quiet mt-2 w-full sm:hidden" onClick={newSketch}>
+          <button className="ctl ctl-quiet mt-2 w-full sm:hidden" onClick={() => { newSketch(); useWorkspace.setState({ dockOpen: false }); }}>
             <Icon.plus />
             New sketch
           </button>

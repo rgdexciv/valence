@@ -45,7 +45,7 @@ export function LatticePanel() {
   if (!on) return null;
 
   return (
-    <Sheet open={on} from="left" label="Crystal lattice" className="dock z-20 flex flex-col max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:max-h-[50%] max-md:border-t md:w-[320px] md:shrink-0 md:border-r">
+    <Sheet open={on} from="left" label="Crystal lattice" className="dock z-20 flex flex-col max-md:h-[43%] max-md:shrink-0 max-md:border-t md:w-[320px] md:shrink-0 md:border-r">
       <SheetHeader title="Crystal lattice" onClose={() => setLattice(null)} />
       <div className="scroll min-h-0 flex-1">
         <Section title="Start from a material">
@@ -152,7 +152,7 @@ export function OrbitalPanel() {
   const selected = useWorkspace((s) => s.atomInfo);
 
   return (
-    <Sheet open={open} from="bottom" label="Orbitals" className="float absolute inset-x-2 bottom-[86px] z-10 md:inset-x-auto md:bottom-auto md:left-4 md:top-4 md:w-[284px]">
+    <Sheet open={open} from="bottom" label="Orbitals" className="float scroll absolute inset-x-2 bottom-[86px] z-10 max-h-[calc(100%-106px)] md:inset-x-auto md:bottom-auto md:left-4 md:top-4 md:w-[284px]">
       <div className="flex items-center gap-1 border-b border-line p-1.5">
         <button className="ctl !min-h-8 flex-1" data-on={o.kind === "mo"} aria-pressed={o.kind === "mo"} onClick={() => showOrbital({ kind: "mo" })} data-testid="orb-mo">
           Molecular (π)

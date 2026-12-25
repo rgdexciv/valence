@@ -44,7 +44,7 @@ export function AtlasDrawer() {
           </span>
           <input className="field !pl-9" type="search" placeholder="Search by name, formula or class" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search the atlas" data-testid="atlas-search" />
         </div>
-        <div className="atlas-tabs mt-2 flex gap-0.5" role="tablist">
+        <div className="atlas-tabs mt-2 gap-0.5" role="tablist">
           {tabs.map((t) => (
             <button key={t.id} role="tab" aria-selected={tab === t.id} className="ctl !min-h-8 !px-2.5 text-[12.5px]" data-on={tab === t.id} onClick={() => setTab(t.id)}>
               {t.label}
@@ -61,13 +61,13 @@ export function AtlasDrawer() {
           ) : (
             groups.map(([cat, items]) => (
               <div key={cat} className="mb-3">
-                <h3 className="label px-2 pb-1">{cat}</h3>
+                <h3 className="label px-2 pb-1 text-signal">{cat}</h3>
                 <ul>
                   {items.map((e) => (
-                    <li key={e.id} className="row flex items-center gap-2 rounded-ctl px-2 py-1.5">
+                    <li key={e.id} className="row flex items-center gap-2 rounded-ctl px-2 py-2.5">
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-[13.5px] font-medium">{e.name}</p>
-                        <p className="truncate text-[12px] text-ink-2">
+                        <p className="break-words text-[13.5px] font-bold">{e.name}</p>
+                        <p className="mt-0.5 text-[12px] text-ink-2">
                           <span className="num text-ink">
                             <Formula value={e.formula} />
                           </span>
@@ -142,9 +142,9 @@ export function AtlasDrawer() {
             ) : (
               <ul>
                 {[...library].reverse().map((item) => (
-                  <li key={item.id} className="row flex items-center gap-2 rounded-ctl px-2 py-1.5">
+                  <li key={item.id} className="row flex items-center gap-2 rounded-ctl px-2 py-2.5">
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[13.5px] font-medium">{item.name}</p>
+                      <p className="break-words text-[13.5px] font-bold">{item.name}</p>
                       <p className="num text-[12px] text-ink-2">
                         <Formula value={item.formula} /> {item.flat ? "sketch" : "3D model"}
                       </p>
