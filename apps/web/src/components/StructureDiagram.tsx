@@ -27,10 +27,10 @@ export function StructureDiagram({ marks = [] }: { marks?: number[] }) {
       else if (atoms[j].z === 1) { b.hidden = true; a.h++; }
       continue;
     }
-    const offsets = order === 2 ? [-2.4, 2.4] : order === 3 ? [-4, 0, 4] : [0];
+    const offsets = order === 4 ? [0, 5] : order === 2 ? [-2.4, 2.4] : order === 3 ? [-4, 0, 4] : [0];
     for (const d of offsets) {
       const x = -d * dy / length, y = d * dx / length;
-      lines.push(<line key={`${k}/${d}`} x1={a.x + x} y1={a.y + y} x2={b.x + x} y2={b.y + y} />);
+      lines.push(<line key={`${k}/${d}`} strokeDasharray={order === 4 && d ? "4 4" : undefined} x1={a.x + x} y1={a.y + y} x2={b.x + x} y2={b.y + y} />);
     }
   }
   const xs = points.map(p => p.x), ys = points.map(p => p.y);
@@ -55,6 +55,7 @@ export function StructureDiagram({ marks = [] }: { marks?: number[] }) {
             }}>
             <title>{label} · {a.name}</title>
             <circle r="11" fill="transparent" />
+            {!named && selected === i && <text textAnchor="middle" dy=".35em" fontSize="10" fill={ink}>{a.sym}</text>}
             {named ? (
               <text textAnchor="middle" dy=".34em" fontWeight="600" fontSize={14} fill={mono ? ink : colors[a.z] ?? ink}
                 stroke="white" strokeWidth="5" strokeLinejoin="round" paintOrder="stroke">

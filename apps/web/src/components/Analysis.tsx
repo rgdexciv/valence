@@ -27,6 +27,12 @@ function Measurement({ flat }: { flat: boolean }) {
   const graph = useWorkspace(s => s.structure);
 
   useEffect(() => {
+    const scene = getScene();
+    scene?.setMeasurement(marks);
+    return () => scene?.setMeasurement([]);
+  }, [marks]);
+
+  useEffect(() => {
     if (!count) return;
     let picks: number[] = [];
     return useWorkspace.subscribe((s, prev) => {

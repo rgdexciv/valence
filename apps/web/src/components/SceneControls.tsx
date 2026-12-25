@@ -8,7 +8,6 @@ import { Formula, Icon } from "./ui";
 /** Keep model identity and camera controls available even with both panels closed. */
 export function SceneControls() {
   const lecture = useLayout(s => s.mode === "Lecture");
-  const focus = useWorkspace(s => s.focus);
   const display = useDisplay();
   const axes = useRef<HTMLCanvasElement>(null);
   const title = useWorkspace((s) => s.title);
@@ -35,7 +34,7 @@ export function SceneControls() {
 
   return (
     <>
-      {(!lecture || focus) && !lattice && !orbital && !presenting && summary && summary.atoms > 0 && (
+      {!lecture && !lattice && !orbital && !presenting && summary && summary.atoms > 0 && (
         <div className="identity pointer-events-none absolute">
           <h1>{title ? title.name : <Formula value={summary.formula} charge={summary.charge} />}</h1>
           <div className="num flex flex-wrap items-center gap-x-3 gap-y-1">

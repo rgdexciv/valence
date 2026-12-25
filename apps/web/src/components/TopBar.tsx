@@ -49,12 +49,12 @@ export function TopBar() {
           className={research ? "ctl !px-2 max-xl:hidden" : "ctl !px-2"}
           data-on={focus}
           aria-pressed={focus}
-          aria-label="Hide side panels"
-          title="Hide side panels (H)"
+          aria-label={mode === "Lecture" && !latticeOn ? "Show slide" : "Hide side panels"}
+          title={mode === "Lecture" && !latticeOn ? "Show slide (H)" : "Hide side panels (H)"}
           onClick={() => useWorkspace.setState({ focus: !focus })}
           data-testid="focus"
         >
-          <Icon.focus />
+          <Icon.focus />{mode === "Lecture" && !latticeOn && <span className="max-xl:hidden">Slide</span>}
         </button>
         {research && <button
           disabled={latticeOn}

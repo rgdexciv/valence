@@ -2,7 +2,7 @@
 
 import { useEffect, type CSSProperties } from "react";
 import { Viewport } from "@/canvas/Viewport";
-import { deleteSelection, fold, frame, setPanel, setTool, unfold, useWorkspace } from "@/store/workspace";
+import { deleteSelection, fold, frame, getScene, setPanel, setTool, unfold, useWorkspace } from "@/store/workspace";
 import { AtlasDrawer } from "./AtlasDrawer";
 import { Dock, ToolRail } from "./Dock";
 import { Inspector } from "./Inspector";
@@ -29,7 +29,7 @@ export default function Workbench() {
   const mode = lattice ? "Lattice" : layout.mode;
   const research = mode === "Research";
   const analysis = mode === "Analysis" && !focus;
-  const lecture = mode === "Lecture" && !focus;
+  const lecture = mode === "Lecture";
   const style = {
     "--tools": layout.tools + "px", "--inspector": layout.inspector + "px",
     "--diagram": layout.diagram + "%", "--table": layout.table + "%",
@@ -37,6 +37,10 @@ export default function Workbench() {
   } as CSSProperties;
   const display = useDisplay();
   const ready = useWorkspace((s) => s.ready);
+
+  useEffect(() => {
+    if (ready) getScene()?.setInspectOnly(!research);
+  }, [ready, research]);
 
   // a phone that scanned a stage's code arrives with #pair=…; a recent session resumes
   useEffect(() => {
@@ -98,6 +102,7 @@ export default function Workbench() {
   return (
     <main style={style} data-mode={mode} data-focus={focus} data-scale={display.scale} data-axes={display.axes} data-stereo={display.stereo} data-mono={display.monochrome} className="workbench fixed inset-0 grid grid-cols-[minmax(0,1fr)] bg-ground">
       <TopBar />
+      {lecture && focus && <button className="ctl exit-slide" onClick={() => useWorkspace.setState({ focus: false })}>Exit slide</button>}
       <div className="bench relative flex min-h-0 flex-col">
         <div className="models relative flex min-h-0 flex-1">
           {research && <ToolRail />}

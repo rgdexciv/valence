@@ -204,6 +204,9 @@ export class ValenceScene {
   private flash: { arrows: { from: THREE.Vector3; to: THREE.Vector3; path: SVGPathElement }[]; start: number } | null = null;
   private labelMode: LabelMode = "off";
   private labelDefs: TagDef[] = [];
+  private inspectOnly = false;
+  private measurement: number[] = [];
+  private guide: SVGPolylineElement;
   private twin: { a: number; b: number } | null = null;
   /** Screen fractions kept clear when framing (the stage's overlays); null = workbench chrome. */
   private insets: { top: number; bottom: number; side: number } | null = null;
@@ -393,6 +396,9 @@ export class ValenceScene {
     defs.appendChild(marker);
     overlay.appendChild(defs);
     this.defs = defs;
+    this.guide = document.createElementNS(ns, "polyline");
+    this.guide.setAttribute("class", "measure-guide");
+    overlay.appendChild(this.guide);
     this.arrowPath = document.createElementNS(ns, "path");
     this.arrowPath.setAttribute("fill", "none");
     this.arrowPath.setAttribute("stroke", SIGNAL);
@@ -466,6 +472,7 @@ export class ValenceScene {
     this.arrowPath.remove();
     this.rubber.remove();
     this.defs.remove();
+    this.guide.remove();
     delete (window as unknown as Record<string, unknown>).__valence;
   }
 
@@ -855,9 +862,10 @@ export class ValenceScene {
   async exportPng(longEdge: number) {
     if (this.busyAnimating()) throw new Error("Wait for the model to finish folding.");
     const size = this.renderer.getSize(new THREE.Vector2());
-    const scale = longEdge / Math.max(size.x, size.y) / this.renderer.getPixelRatio();
+    const ratio = this.renderer.getPixelRatio();
+    const scale = longEdge / Math.max(size.x, size.y);
     try {
-      this.renderer.setSize(Math.round(size.x * scale), Math.round(size.y * scale), false);
+      this.renderer.setDrawingBufferSize(Math.round(size.x * scale), Math.round(size.y * scale), 1);
       this.studio.resize();
       this.studio.setPaper(1, false);
       this.studio.render(this.scene, this.over, this.camera, this.stageCentre, this.stageRadius, 1);
@@ -867,7 +875,9 @@ export class ValenceScene {
       });
     } finally {
       this.studio.setPaper(1, this.gridOn);
-      this.resize();
+      this.renderer.setDrawingBufferSize(size.x, size.y, ratio);
+      this.studio.resize();
+      this.dirty = true;
     }
   }
 
@@ -1039,6 +1049,18 @@ export class ValenceScene {
   }
 
   // ------------------------------------------------------------------ view state
+
+  setInspectOnly(on: boolean) {
+    if (this.inspectOnly === on) return;
+    this.cancelGesture();
+    this.inspectOnly = on;
+  }
+
+  setMeasurement(indices: number[]) {
+    this.measurement = indices;
+    this.tagsStale = true;
+    this.dirty = true;
+  }
 
   setTool(t: Tool) {
     this.tool = t;
@@ -1382,6 +1404,7 @@ export class ValenceScene {
     const atom = this.pickAtom(ray);
     const bond = atom < 0 ? this.pickBond(ray) : -1;
     this.down = { x: ev.clientX, y: ev.clientY, atom, bond, moved: false, id: ev.pointerId };
+    if (this.inspectOnly) return;
     const grab = () => {
       this.controls.enabled = false;
       this.dom.setPointerCapture(ev.pointerId);
@@ -1429,7 +1452,7 @@ export class ValenceScene {
       return;
     }
     if (!d.moved && Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 5) d.moved = true;
-    if (!d.moved) return;
+    if (!d.moved || this.inspectOnly) return;
     const ray = this.ray(ev.clientX, ev.clientY);
     if (this.flat) {
       if (d.atom < 0) return;
@@ -1524,6 +1547,13 @@ export class ValenceScene {
     }
     if (this.views.refresh()) this.rebind();
     const ray = this.ray(ev.clientX, ev.clientY);
+    if (this.inspectOnly) {
+      if (!d.moved) {
+        const k = d.bond * 3;
+        this.select(d.atom, k < 0 ? null : [this.views.bonds[k], this.views.bonds[k + 1]]);
+      }
+      return;
+    }
     if (this.flat) this.upFlat(d, ray);
     else this.upModel(d, ray);
   };
@@ -1745,6 +1775,8 @@ export class ValenceScene {
   setPassive(on: boolean) {
     this.passive = on;
     this.studio.setPaper(on ? 0.008 : 1, false);
+    this.shared.uInk.value.set(on ? "#f4f5f6" : INK);
+    this.gridMat.uniforms.uColor.value.set(on ? "#ffffff" : "#25313a");
     this.dom.style.cursor = on ? "none" : "";
     if (on) this.cancelGesture();
   }
@@ -2046,9 +2078,15 @@ export class ValenceScene {
   }
 
   private placeTags() {
+    const picks = this.latticeOn || this.flat ? [] : this.measurement.filter(i => i < this.views.atoms);
+    if (picks.length > 1) {
+      const points = picks.map(i => this.screen(this.pos(i)));
+      this.guide.setAttribute("points", points.every(p => p.visible) ? points.map(p => `${p.x},${p.y}`).join(" ") : "");
+    } else if (this.guide.hasAttribute("points")) this.guide.removeAttribute("points");
     if (this.tagsStale) {
       this.tagsStale = false;
       const defs: TagDef[] = this.latticeOn ? [] : this.flat ? this.flatDefs : [...this.labelDefs, ...this.stereoDefs];
+      picks.forEach((atom, k) => defs.push({ atom, cls: "tag measure-pin", text: String(k + 1) }));
       if (this.readDef && !this.latticeOn) defs.push(this.readDef);
       while (this.tags.length < defs.length) {
         const el = document.createElement("span");
