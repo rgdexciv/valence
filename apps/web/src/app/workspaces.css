@@ -260,3 +260,29 @@
 @container (min-width: 683px) and (max-width: 920px) {
   .ruler:has(.scale[data-graph=true]) { bottom: 100px; }
 }
+
+.smiles-help {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 34px;
+  flex-shrink: 0;
+  color: var(--color-ink-3);
+  margin-inline: -8px;
+  border-radius: 4px;
+}
+.smiles-help:is(:hover, :focus-visible) { background: var(--color-raised-2); color: var(--color-ink); }
+#smiles-info {
+  position: fixed;
+  inset: auto auto 62px 12px;
+  margin: 0;
+  width: min(344px, calc(100vw - 24px));
+  padding: 16px;
+  color: var(--color-ink);
+}
+#smiles-info h2 { font-size: 14px; font-weight: 600; }
+#smiles-info p { margin-top: 8px; color: var(--color-ink-2); line-height: 1.55; }
+#smiles-info :is(code, kbd) { padding: 1px 4px; border-radius: 3px; background: var(--color-raised); font: 500 12px var(--font-mono); }
+@media (max-width: 767px) {
+  .smiles-help { margin-inline: -4px; }
+}

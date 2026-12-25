@@ -43,6 +43,18 @@ export function SmilesBar() {
       <label htmlFor="smiles" className="shrink-0 font-bold text-signal">
         SMILES
       </label>
+      <button type="button" className="smiles-help" popoverTarget="smiles-info" aria-label="What is SMILES?" title="What is SMILES?">
+        <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+          <circle cx="10" cy="10" r="8" />
+          <path d="M10 9v5" strokeLinecap="round" />
+          <circle cx="10" cy="6" r="1" fill="currentColor" stroke="none" />
+        </svg>
+      </button>
+      <div id="smiles-info" popover="auto" className="float" role="note" aria-label="About SMILES">
+        <h2>Simplified Molecular Input Line Entry System</h2>
+        <p>SMILES describes how atoms connect using a single line of text. For example, <code>CCO</code> represents ethanol.</p>
+        <p>Paste a string here and press <kbd>Enter</kbd> to replace the current model, or copy the string to share its structure.</p>
+      </div>
       <form
         className="min-w-0 flex-1"
         onSubmit={(e) => {
