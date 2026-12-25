@@ -26,6 +26,7 @@ test("one model supports measurement from the diagram, table and canvas", async 
   await page.mouse.click(pos.x, pos.y);
   const angle = await page.evaluate(() => window.__valence.angle(0, 1, 2));
   await expect(page.locator(".reading strong")).toHaveText(angle.toFixed(2) + "°");
+  await expect(page.locator(".measure-pin:visible")).toHaveCount(3);
   await tool.selectOption("4");
   for (const label of ["C1", "C2", "C3", "O4"]) await button(label).click();
   await expect(page.locator(".reading strong")).toHaveText(/-?\d+\.\d{2}°/);
@@ -38,6 +39,10 @@ test("one model supports measurement from the diagram, table and canvas", async 
   expect(csv).toMatch(/"C1","Carbon","tetrahedral","-?\d+\.\d{5}"/);
   await button("Lecture").click();
   await expect(page.locator(".selected-atom")).toContainText("O4");
+  await button("Show slide").click();
+  await expect(page.getByRole("heading", { name: "Tetrahydrofuran" })).toBeVisible();
+  await expect(page.getByTestId("smiles")).toBeHidden();
+  await page.keyboard.press("Escape");
   await button("Research").click();
   await expect(page.getByTestId("smiles")).toHaveValue(smiles);
   expect(await canvas?.evaluate(el => el.isConnected)).toBe(true);
@@ -63,6 +68,9 @@ test("lecture annotations, model preferences and panel dimensions persist locall
   await page.getByRole("button", { name: "Export model PNG" }).click();
   const png = await readFile(await (await file).path());
   expect(Math.max(png.readUInt32BE(16), png.readUInt32BE(20))).toBe(1600);
+  await page.locator(".presets summary").click();
+  await page.getByLabel("Preset name").fill("Seminar");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.reload();
   await expect(page.getByText("Discuss the five-membered ring.")).toBeVisible();
   await expect(split).toHaveAttribute("aria-valuenow", "35");
@@ -72,6 +80,10 @@ test("lecture annotations, model preferences and panel dimensions persist locall
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await expect(split).toHaveAttribute("aria-valuenow", "34");
   await expect(page.getByLabel("Show hydrogen atoms")).toBeChecked();
+  await page.locator(".presets summary").click();
+  await page.getByRole("button", { name: "Apply Seminar" }).click();
+  await expect(split).toHaveAttribute("aria-valuenow", "35");
+  await expect(page.locator(".tag-label:visible")).toHaveCount(5);
 });
 
 test("all workspaces are reachable on a narrow phone", async ({ page }) => {

@@ -3,6 +3,7 @@ import { useLayout, sizes } from "@/store/layout";
 import { download } from "@/lib/download";
 import { defaults, type DisplaySettings, useDisplay } from "@/store/display";
 import { getScene, notify, setPanel, useWorkspace } from "@/store/workspace";
+import { Presets } from "./Presets";
 import { Sheet, SheetHeader } from "./ui";
 
 const set = useDisplay.setState;
@@ -49,6 +50,7 @@ export function Settings() {
         <button className="ctl" onClick={() => { set(defaults); useLayout.setState({ ...sizes, drawing: true, legend: true }); }}>Reset</button>
       </SheetHeader>
       <div className="scroll min-h-0 flex-1">
+        {!lattice && <Presets />}
         {layout.mode === "Lecture" && !lattice && (
           <section>
             <h3>Lecture</h3>

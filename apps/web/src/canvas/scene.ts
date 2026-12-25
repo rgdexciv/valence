@@ -1794,6 +1794,19 @@ export class ValenceScene {
     return { p: o.polar, a: o.azimuth, k: o.radius / Math.max(f.dist, 1e-3), t: [t.x - f.target.x, t.y - f.target.y, t.z - f.target.z] };
   }
 
+  /** Restore a saved view relative to this canvas and the molecule it now contains. */
+  restorePose(pose: CamPose) {
+    if (this.busyAnimating() || this.flat || this.latticeOn) return;
+    this.framing?.kill();
+    this.touched = true;
+    const { target, dist } = this.fit(pose.p, pose.a);
+    this.controls.target.copy(target).add(new THREE.Vector3(...pose.t));
+    this.setOrbit(pose.p, pose.a, THREE.MathUtils.clamp(dist * pose.k, this.controls.minDistance, this.controls.maxDistance));
+    this.controls.update();
+    this.dirty = true;
+    if (this.reporting) this.listener.camera?.(this.cameraPose());
+  }
+
   private reportPose(now: number, moved: boolean) {
     // Slow devices can take longer than the pointer grace period to damp rotation.
     const live = this.userCam || this.controls.autoRotate || now < this.userCamUntil || (this.finalPose && moved);

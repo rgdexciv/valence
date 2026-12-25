@@ -211,3 +211,8 @@
   [data-mode=Analysis] .camera-tools { top: 6px; right: 6px; }
   [data-mode=Analysis] .camera-tools .ctl { height: 32px; min-height: 32px; width: 32px; }
 }
+
+.presets { padding: 12px 18px; background: #f8f9fa; border-bottom: 1px solid var(--color-line); }
+.presets summary { cursor: pointer; font-weight: 600; }
+.presets summary span { float: right; color: var(--color-ink-3); font: 12px var(--font-mono); }
+.presets p { font-size: 12px; color: var(--color-ink-2); margin: 8px 0; }
