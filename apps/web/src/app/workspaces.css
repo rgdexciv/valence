@@ -377,3 +377,24 @@
   [data-mode=Analysis] .render-option { height: 34px; }
   [data-mode=Analysis] .render-option svg { display: none; }
 }
+
+.measure-arc {
+  stroke: #273d54;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  fill: #fff9;
+  filter: drop-shadow(0 0 1px white);
+}
+.measure-leader {
+  fill: none;
+  stroke: #31363b;
+  stroke-width: 1.25;
+  filter: drop-shadow(0 0 1px white);
+}
+.measure-badge rect { fill: #171c21; stroke: white; stroke-width: 1; }
+.measure-result { fill: white; font: 600 12px var(--font-mono); }
+.measure-names { fill: #d6dde2; font: 400 11px var(--font-mono); }
+@media (max-width: 767px) {
+  .measure-pin { width: 19px; height: 19px; font-size: 10px; }
+  [data-mode=Analysis] .identity .num { font-size: 11px; }
+}

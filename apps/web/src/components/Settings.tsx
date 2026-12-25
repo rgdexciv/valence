@@ -41,7 +41,7 @@ export function Settings() {
     }
   }
 
-  function toggle(key: "hydrogens" | "monochrome" | "axes" | "rulers" | "coordinates" | "scale" | "stereo", label: string) {
+  function toggle(key: "hydrogens" | "monochrome" | "axes" | "rulers" | "coordinates" | "annotations" | "scale" | "stereo", label: string) {
     return <label>{label}<input type="checkbox" checked={d[key]} onChange={e => set({ [key]: e.target.checked })} /></label>;
   }
 
@@ -99,6 +99,7 @@ export function Settings() {
           {(layout.mode !== "Lecture" || lattice) && <>
             {toggle("rulers", "Edge rulers (R)")}
             {toggle("coordinates", "Cursor coordinates (C)")}
+            {!lattice && toggle("annotations", "Analysis annotations")}
             <p className="mb-2 text-xs text-ink-3">Rulers show distances from the view centre. XYZ shows the atom centre or the point on the focus plane in Å.</p>
           </>}
           {toggle("axes", "Orientation axes")}

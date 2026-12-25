@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { Vector3 } from "three";
+import { useDisplay } from "@/store/display";
 import { download } from "@/lib/download";
 import { getScene, useWorkspace } from "@/store/workspace";
 import { StructureDiagram } from "./StructureDiagram";
@@ -11,16 +13,24 @@ function measure(indices: number[]) {
   if (!scene || indices.some(i => i >= scene.engine.atom_count())) return "";
   const [a, b, c, d] = indices;
   const { engine } = scene;
-  if (indices.length === 2) {
-    const xyz = engine.positions_view();
-    const diff = (k: number) => xyz[a * 3 + k] - xyz[b * 3 + k];
-    return Math.hypot(diff(0), diff(1), diff(2)).toFixed(3) + " Å";
+  const xyz = engine.positions_view();
+  const position = (i: number) => new Vector3().fromArray(xyz, i * 3);
+  if (indices.length === 2) return position(a).distanceTo(position(b)).toFixed(3) + " Å";
+  const first = position(a).sub(position(b));
+  const axis = position(c).sub(position(b));
+  if (Math.min(first.lengthSq(), axis.lengthSq()) < 1e-12) return "Undefined";
+  if (indices.length === 4) {
+    // Collinear triples do not define a plane. atan2(0, 0) would give a spurious zero.
+    const last = position(d).sub(position(c));
+    axis.normalize();
+    if (Math.min(first.projectOnPlane(axis).lengthSq(), last.projectOnPlane(axis).lengthSq()) < 1e-12) return "Undefined";
   }
   const value = indices.length === 3 ? engine.measure_angle(a, b, c) : engine.measure_dihedral(a, b, c, d);
   return Number.isFinite(value) ? value.toFixed(2) + "°" : "Undefined";
 }
 
 function Measurement({ flat }: { flat: boolean }) {
+  const annotations = useDisplay(s => s.annotations);
   const [count, setCount] = useState(0);
   const [marks, setMarks] = useState<number[]>([]);
   const [value, setValue] = useState("");
@@ -28,9 +38,9 @@ function Measurement({ flat }: { flat: boolean }) {
 
   useEffect(() => {
     const scene = getScene();
-    scene?.setMeasurement(marks);
+    scene?.setMeasurement(marks, annotations ? value : "");
     return () => scene?.setMeasurement([]);
-  }, [marks]);
+  }, [marks, annotations, value]);
 
   useEffect(() => {
     if (!count) return;

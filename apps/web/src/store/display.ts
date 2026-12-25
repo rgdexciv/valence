@@ -13,6 +13,7 @@ export const defaults = {
   contrast: 50,
   rulers: true,
   coordinates: true,
+  annotations: true,
   axes: true,
   scale: true,
   stereo: true,

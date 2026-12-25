@@ -5,6 +5,7 @@
 import gsap from "gsap";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { Annotation } from "./annotation";
 import { Studio } from "@/canvas/studio";
 import type { DisplaySettings } from "@/store/display";
 import { pigment, swatch } from "@/lib/swatch";
@@ -213,6 +214,8 @@ export class ValenceScene {
   private inspectOnly = false;
   private measurement: number[] = [];
   private guide: SVGPolylineElement;
+  private annotation: Annotation;
+  private measuredValue = "";
   private twin: { a: number; b: number } | null = null;
   /** Screen fractions kept clear when framing (the stage's overlays); null = workbench chrome. */
   private insets: { top: number; bottom: number; side: number } | null = null;
@@ -405,6 +408,7 @@ export class ValenceScene {
     this.guide = document.createElementNS(ns, "polyline");
     this.guide.setAttribute("class", "measure-guide");
     overlay.appendChild(this.guide);
+    this.annotation = new Annotation(overlay);
     this.arrowPath = document.createElementNS(ns, "path");
     this.arrowPath.setAttribute("fill", "none");
     this.arrowPath.setAttribute("stroke", SIGNAL);
@@ -479,6 +483,7 @@ export class ValenceScene {
     this.rubber.remove();
     this.defs.remove();
     this.guide.remove();
+    this.annotation.dispose();
     delete (window as unknown as Record<string, unknown>).__valence;
   }
 
@@ -1067,7 +1072,8 @@ export class ValenceScene {
     this.inspectOnly = on;
   }
 
-  setMeasurement(indices: number[]) {
+  setMeasurement(indices: number[], value = "") {
+    this.measuredValue = value;
     this.measurement = indices;
     this.tagsStale = true;
     this.dirty = true;
@@ -2108,7 +2114,12 @@ export class ValenceScene {
   }
 
   private placeTags() {
-    const picks = this.latticeOn || this.flat ? [] : this.measurement.filter(i => i < this.views.atoms);
+    const picks = this.latticeOn || this.flat || this.measurement.some(i => i >= this.views.atoms) ? [] : this.measurement;
+    if (picks.length >= 2 && this.measuredValue) {
+      const labels = picks.map(i => this.info(this.views.elements[i]).sym + (i + 1));
+      this.annotation.draw(picks.map(i => this.pos(i)), labels, this.measuredValue,
+        p => this.screen(p), this.dom.clientWidth, this.dom.clientHeight);
+    } else this.annotation.hide();
     if (picks.length > 1) {
       const points = picks.map(i => this.screen(this.pos(i)));
       this.guide.setAttribute("points", points.every(p => p.visible) ? points.map(p => `${p.x},${p.y}`).join(" ") : "");
