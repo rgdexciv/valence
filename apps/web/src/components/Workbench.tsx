@@ -9,6 +9,8 @@ import { Inspector } from "./Inspector";
 import { CustomElementDialog, LatticePanel, OrbitalPanel, Toast } from "./Panels";
 import { PeriodicTable } from "./PeriodicTable";
 import { SmilesBar } from "./SmilesBar";
+import { Settings } from "./Settings";
+import { useDisplay } from "@/store/display";
 import { TopBar } from "./TopBar";
 import { SceneControls } from "./SceneControls";
 import { ViewBar } from "./ViewBar";
@@ -17,6 +19,7 @@ import { PresentPanel } from "./present/PresentPanel";
 import { startController } from "@/remote/controller";
 
 export default function Workbench() {
+  const display = useDisplay();
   const ready = useWorkspace((s) => s.ready);
 
   // a phone that scanned a stage's code arrives with #pair=…; a recent session resumes
@@ -76,7 +79,7 @@ export default function Workbench() {
   }, []);
 
   return (
-    <main className="workbench fixed inset-0 grid grid-cols-[minmax(0,1fr)] bg-ground">
+    <main data-scale={display.scale} data-axes={display.axes} data-stereo={display.stereo} data-mono={display.monochrome} className="workbench fixed inset-0 grid grid-cols-[minmax(0,1fr)] bg-ground">
       <TopBar />
       <div className="relative flex min-h-0 max-md:flex-col-reverse">
         <ToolRail />
@@ -94,6 +97,7 @@ export default function Workbench() {
         <PeriodicTable />
         <AtlasDrawer />
         <PresentPanel />
+        <Settings />
         <CustomElementDialog />
       </div>
       <SmilesBar />

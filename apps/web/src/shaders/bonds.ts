@@ -16,6 +16,8 @@ attribute float aHide; // 1 when one end is a hydrogen being revealed
 uniform float uStick;
 uniform float uFlat;
 uniform float uHReveal;
+uniform float uShowH;
+uniform float uMono;
 
 centroid varying vec3 vNormal;
 varying vec3 vViewPos;
@@ -36,7 +38,7 @@ void main() {
   vec3 bz = cross(bx, d);
   float t = position.y + 0.5;
   // a bond to a hydrogen grows out of the heavy atom during the fold
-  float reach = mix(1.0, uHReveal, aHide);
+  float reach = mix(1.0, uHReveal * uShowH, aHide);
   float rad = mix(uStick * aWidth, 0.027, uFlat) * reach;
   vec3 nrm = bx * normal.x + bz * normal.z;
   vec3 world = aStart + d * (t * len * reach) + (bx * position.x + bz * position.z) * rad;
@@ -44,8 +46,8 @@ void main() {
   castFrom(world, nrm);
   vNormal = normalMatrix * nrm;
   vViewPos = -mv.xyz;
-  vColorA = aColorA;
-  vColorB = aColorB;
+  vColorA = mix(aColorA, vec3(dot(aColorA, vec3(0.213, 0.715, 0.072))), uMono);
+  vColorB = mix(aColorB, vec3(dot(aColorB, vec3(0.213, 0.715, 0.072))), uMono);
   vMetalAB = aMetalAB;
   vT = t;
   gl_Position = projectionMatrix * mv;

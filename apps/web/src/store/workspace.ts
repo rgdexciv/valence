@@ -8,7 +8,7 @@ import { type CamPose, type CustomDef, DEFAULT_STAGE, ELEMENT_ARG, OPS, type Sna
 import { type AtomInfo, type BondInfo, type ElementInfo, Engine, type Summary, loadKernel, message, register_element } from "@/wasm/engine";
 import { type CustomElement, type LibraryItem, type Title, addToLibrary, listLibrary, loadCustomElements, loadWorkspace, removeFromLibrary, saveCustomElements, saveWorkspace } from "./persist";
 
-export type Panel = null | "atlas" | "table" | "lattice" | "present" | "custom" | "orbital";
+export type Panel = null | "settings" | "atlas" | "table" | "lattice" | "present" | "custom" | "orbital";
 
 /**
  * "solo": the workbench (it may also be steering a stage).

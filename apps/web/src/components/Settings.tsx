@@ -1,0 +1,95 @@
+import { useState } from "react";
+import { download } from "@/lib/download";
+import { defaults, type DisplaySettings, useDisplay } from "@/store/display";
+import { getScene, notify, setPanel, useWorkspace } from "@/store/workspace";
+import { Sheet, SheetHeader } from "./ui";
+
+const set = useDisplay.setState;
+
+export function Slider({ label, value, unit, min, max, step = 1, onChange }: {
+  label: string; value: number; unit: string; min: number; max: number; step?: number; onChange: (n: number) => void;
+}) {
+  return (
+    <label className="slider">
+      {label}<output>{value}{unit}</output>
+      <input type="range" aria-label={label} min={min} max={max} step={step} value={value} onChange={e => onChange(e.target.valueAsNumber)} />
+    </label>
+  );
+}
+
+export function Settings() {
+  const d = useDisplay();
+  const open = useWorkspace(s => s.panel === "settings");
+  const lattice = useWorkspace(s => s.latticeOn);
+  const flat = useWorkspace(s => s.flat) && !lattice;
+  const [busy, setBusy] = useState(false);
+
+  async function exportFigure() {
+    const scene = getScene();
+    if (!scene) return;
+    setBusy(true);
+    try {
+      download(await scene.exportPng(d.resolution), "valence-model.png");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not export figure.", "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function toggle(key: "hydrogens" | "monochrome" | "grid" | "axes" | "scale" | "stereo", label: string) {
+    return <label>{label}<input type="checkbox" checked={d[key]} onChange={e => set({ [key]: e.target.checked })} /></label>;
+  }
+
+  return (
+    <Sheet open={open} from="right" label="Display settings" className="settings absolute inset-y-0 right-0 z-40 flex flex-col border-l border-line">
+      <SheetHeader title="Display" onClose={() => setPanel("settings")}>
+        <button className="ctl" onClick={() => set(defaults)}>Reset</button>
+      </SheetHeader>
+      <div className="scroll min-h-0 flex-1">
+        {!flat && <section>
+          <h3>Model</h3>
+          <Slider label="Atom radius" min={50} max={160} step={5} value={d.atoms} unit="%" onChange={atoms => set({ atoms })} />
+          {!lattice && <>
+            <Slider label="Bond width" min={40} max={180} step={5} value={d.bonds} unit="%" onChange={bonds => set({ bonds })} />
+            <label>Atom labels
+              <select className="field" value={d.labels} onChange={e => set({ labels: e.target.value as DisplaySettings["labels"] })}>
+                <option value="off">Off</option><option value="hetero">Heteroatoms</option>
+                <option value="heavy">Heavy atoms</option><option value="all">All atoms</option>
+              </select>
+            </label>
+            {toggle("hydrogens", "Show hydrogen atoms")}
+          </>}
+          {toggle("monochrome", "Monochrome model")}
+        </section>}
+        <section>
+          <h3>Guides</h3>
+          {!flat && toggle("grid", "Dot grid")}
+          {toggle("axes", "Orientation axes")}
+          {toggle("scale", "Scale bar")}
+          {!lattice && toggle("stereo", "Stereochemistry")}
+        </section>
+        {!flat && <>
+          <section>
+            <h3>Camera</h3>
+            <div className="seg">
+              {(["x", "y", "z"] as const).map(axis => <button key={axis} onClick={() => getScene()?.align(axis)}>View {axis.toUpperCase()}</button>)}
+            </div>
+            <Slider label="Rotation speed" min={0.2} max={6} step={0.2} value={d.speed} unit=" rpm" onChange={speed => set({ speed })} />
+          </section>
+          <section>
+            <h3>Figure export</h3>
+            <label>Long edge
+              <select className="field" value={d.resolution} onChange={e => set({ resolution: Number(e.target.value) })}>
+                {[1600, 2400, 3000].map(n => <option key={n} value={n}>{n} px</option>)}
+              </select>
+            </label>
+            <button className="ctl ctl-solid mt-3 w-full" disabled={busy} onClick={exportFigure}>{busy ? "Rendering…" : "Export model PNG"}</button>
+            <p className="mt-2 text-xs text-ink-3">Current view on white, without labels or guides.</p>
+          </section>
+        </>}
+        <p className="p-4 text-xs text-ink-3">Preferences are saved in this browser.</p>
+      </div>
+    </Sheet>
+  );
+}

@@ -72,6 +72,12 @@ export function TopBar() {
         >
           <Icon.panel />
         </button>
+        <button className="ctl" aria-label="Display settings" aria-expanded={panel === "settings"} title="Display settings" data-on={panel === "settings"} onClick={() => setPanel("settings")}>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+            <path d="M2 7h4m5 0h11M2 17h11m5 0h4" /><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>
+          </svg>
+          <span className="max-xl:hidden">Display</span>
+        </button>
         <button className="ctl ctl-solid md:ml-2" aria-expanded={panel === "present"} onClick={() => setPanel("present")} aria-label="Present" title="Present" data-testid="open-present">
           <Icon.screen />
           <span className="max-md:hidden">Present</span>

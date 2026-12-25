@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { usePresent } from "@/remote/controller";
 import { frame, getScene, useWorkspace } from "@/store/workspace";
+import { useDisplay } from "@/store/display";
 import { Formula, Icon } from "./ui";
 
 /** Keep model identity and camera controls available even with both panels closed. */
 export function SceneControls() {
+  const display = useDisplay();
   const axes = useRef<HTMLCanvasElement>(null);
   const title = useWorkspace((s) => s.title);
   const summary = useWorkspace((s) => s.summary);
@@ -22,9 +24,11 @@ export function SceneControls() {
 
   useEffect(() => {
     const scene = getScene();
-    scene?.setTurntable(spin, 1.6);
+    scene?.setTurntable(spin, display.speed);
     return () => scene?.setTurntable(false, 1.6);
-  }, [spin]);
+  }, [spin, display.speed]);
+
+  useEffect(() => { getScene()?.configure(display); }, [display]);
 
   return (
     <>

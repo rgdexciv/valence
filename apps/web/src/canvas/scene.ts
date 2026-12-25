@@ -6,6 +6,7 @@ import gsap from "gsap";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Studio } from "@/canvas/studio";
+import type { DisplaySettings } from "@/store/display";
 import { pigment, swatch } from "@/lib/swatch";
 import type { CamPose, LabelMode } from "@/remote/protocol";
 import { atomFrag, atomVert, glassFrag, glassVert } from "@/shaders/atoms";
@@ -88,6 +89,8 @@ export class ValenceScene {
 
   private shared = {
     uBall: { value: 1 },
+    uShowH: { value: 1 },
+    uMono: { value: 0 },
     uHReveal: { value: 1 },
     uFlat: { value: 1 },
     uGrow: { value: 1e6 },
@@ -99,6 +102,8 @@ export class ValenceScene {
   };
   private latticeUniforms = {
     uBall: { value: 1 },
+    uShowH: { value: 1 },
+    uMono: { value: 0 },
     uHReveal: { value: 1 },
     uFlat: { value: 0 },
     uGrow: { value: 1e6 },
@@ -135,6 +140,7 @@ export class ValenceScene {
   private ring = { n: 6, aromatic: false };
   private view: ViewMode = "sticks";
   private showH = true;
+  private gridOn = false;
   private fieldKind: "density" | "orbital" | null = null;
   private fieldClock = 0;
   private wasBusy = false;
@@ -574,6 +580,7 @@ export class ValenceScene {
     this.hoverBond = -1;
     this.paintState();
     this.buildFlatTags();
+    this.syncHydrogens();
     this.buildLabels();
     this.tagsStale = true;
     this.dirty = true;
@@ -720,7 +727,7 @@ export class ValenceScene {
     }
     this.controls.autoRotate = this.turntable && (!this.flat || this.latticeOn) && !this.timeline?.isActive();
     this.easeFollow(dt);
-    const camMoved = this.controls.update();
+    const camMoved = this.controls.update(dt);
     if (this.reporting) this.reportPose(now, camMoved);
     this.animateOverlays(now);
     if (this.dirty) {
@@ -816,6 +823,54 @@ export class ValenceScene {
     return { target, dist };
   }
 
+  align(axis: "x" | "y" | "z") {
+    if (this.busyAnimating() || (this.flat && !this.latticeOn)) return;
+    this.setOrbit(axis === "z" ? 0.0001 : Math.PI / 2, axis === "x" ? Math.PI / 2 : 0, this.orbitNow().radius);
+    this.frame(false);
+    if (this.reporting) this.listener.camera?.(this.cameraPose());
+  }
+
+  private syncHydrogens() {
+    // Never hide the whole model or change the drafting graph.
+    this.shared.uShowH.value = Number(this.flat || this.showH || !this.views.elements.some(z => z !== 1));
+  }
+
+  configure(display: DisplaySettings) {
+    this.shared.uBall.value = this.latticeUniforms.uBall.value = display.atoms / 100;
+    this.shared.uStick.value = 0.105 * display.bonds / 100;
+    this.shared.uMono.value = this.latticeUniforms.uMono.value = Number(display.monochrome);
+    this.gridOn = display.grid;
+    this.studio.setPaper(1, this.gridOn);
+    if (this.showH !== display.hydrogens) {
+      this.showH = display.hydrogens;
+      this.syncHydrogens();
+      this.buildLabels();
+      this.tagsStale = true;
+    }
+    this.setLabels(display.labels);
+    this.dirty = true;
+  }
+
+  /** Re-render the current pose at export resolution, without the interface or drafting dots. */
+  async exportPng(longEdge: number) {
+    if (this.busyAnimating()) throw new Error("Wait for the model to finish folding.");
+    const size = this.renderer.getSize(new THREE.Vector2());
+    const scale = longEdge / Math.max(size.x, size.y) / this.renderer.getPixelRatio();
+    try {
+      this.renderer.setSize(Math.round(size.x * scale), Math.round(size.y * scale), false);
+      this.studio.resize();
+      this.studio.setPaper(1, false);
+      this.studio.render(this.scene, this.over, this.camera, this.stageCentre, this.stageRadius, 1);
+      // toBlob snapshots synchronously before the drawing buffer is discarded.
+      return new Promise<Blob>((resolve, reject) => {
+        this.dom.toBlob(blob => blob ? resolve(blob) : reject(new Error("Image export failed.")));
+      });
+    } finally {
+      this.studio.setPaper(1, this.gridOn);
+      this.resize();
+    }
+  }
+
   zoomBy(factor: number) {
     if (this.timeline?.isActive()) return;
     this.framing?.kill();
@@ -885,6 +940,7 @@ export class ValenceScene {
     }
     this.setGlass(this.view === "fill" && !flat && !this.latticeOn && this.views.atoms > 0);
     if (flat) this.volume.visible = false;
+    this.syncHydrogens();
     this.buildLabels();
     this.tagsStale = true;
     this.dirty = true;
@@ -1217,8 +1273,9 @@ export class ValenceScene {
     const c = new THREE.Vector3();
     const oc = new THREE.Vector3();
     for (let i = 0; i < v.atoms; i++) {
+      if (this.shared.uShowH.value === 0 && v.elements[i] === 1) continue;
       this.pos(i, c);
-      const R = this.flat ? 0.45 : Math.max(this.ballRadius(v.elements[i]) * 1.2, 0.3);
+      const R = this.flat ? 0.45 : Math.max(this.ballRadius(v.elements[i]) * this.shared.uBall.value * 1.15, 0.18);
       oc.subVectors(c, ray.origin);
       const tca = oc.dot(ray.direction);
       if (tca < 0) continue;
@@ -1244,6 +1301,7 @@ export class ValenceScene {
     const w0 = new THREE.Vector3();
     const thr = this.flat ? 0.3 : 0.17;
     for (let k = 0; k < nb; k++) {
+      if (this.shared.uShowH.value === 0 && (v.elements[v.bonds[k * 3]] === 1 || v.elements[v.bonds[k * 3 + 1]] === 1)) continue;
       this.pos(v.bonds[k * 3], p0);
       this.pos(v.bonds[k * 3 + 1], p1);
       u.subVectors(p1, p0);
@@ -1774,6 +1832,7 @@ export class ValenceScene {
   setLabels(mode: LabelMode) {
     if (mode === this.labelMode) return;
     this.labelMode = mode;
+    this.syncHydrogens();
     this.buildLabels();
     this.tagsStale = true;
     this.dirty = true;
@@ -1786,7 +1845,7 @@ export class ValenceScene {
     for (let i = 0; i < v.atoms; i++) {
       const z = v.elements[i];
       if (this.labelMode === "hetero" && (z === 6 || z === 1)) continue;
-      if (this.labelMode === "heavy" && z === 1) continue;
+      if ((this.labelMode === "heavy" || this.shared.uShowH.value === 0) && z === 1) continue;
       let text = this.info(z).sym;
       const formal = (JSON.parse(this.engine.atom_info(i)) as AtomInfo | null)?.charge ?? 0;
       if (formal !== 0) text += (Math.abs(formal) > 1 ? Math.abs(formal) : "") + (formal > 0 ? "+" : "−");

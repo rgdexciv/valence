@@ -12,6 +12,8 @@ attribute float aState; // bit 0 hydrogen, bit 1 selected, bit 2 hovered, bit 3 
 
 uniform float uBall;
 uniform float uHReveal;
+uniform float uShowH;
+uniform float uMono;
 uniform float uFlat;
 uniform float uGrow;
 
@@ -32,7 +34,7 @@ void main() {
   vMetal = mod(floor(aState / 8.0), 2.0);
   float touched = max(vSel, vHover);
   // on the grid a carbon is only a corner, as in any skeletal formula, until you point at it
-  float r = mix(aRadius * uBall * (1.0 + 0.06 * touched), mix(0.027, 0.17, touched), uFlat) * mix(1.0, uHReveal, isH);
+  float r = mix(aRadius * uBall * (1.0 + 0.06 * touched), mix(0.027, 0.17, touched), uFlat) * mix(1.0, uHReveal * uShowH, isH);
   // lattice growth: atoms appear as the growth front passes them
   r *= 1.0 - smoothstep(uGrow - 1.5, uGrow, length(aOffset));
   vec3 world = aOffset + position * r;
@@ -40,7 +42,7 @@ void main() {
   castFrom(world, normal);
   vNormal = normalMatrix * normal;
   vViewPos = -mv.xyz;
-  vColor = aColor;
+  vColor = mix(aColor, vec3(dot(aColor, vec3(0.213, 0.715, 0.072))), uMono);
   vAo = aAo;
   gl_Position = projectionMatrix * mv;
 }
@@ -83,6 +85,8 @@ attribute float aShell;
 attribute float aState;
 
 uniform float uHReveal;
+uniform float uShowH;
+uniform float uMono;
 uniform float uShell;
 
 varying vec3 vNormal;
@@ -91,11 +95,11 @@ varying vec3 vColor;
 
 void main() {
   float isH = mod(aState, 2.0);
-  float r = aShell * uShell * mix(1.0, uHReveal, isH);
+  float r = aShell * uShell * mix(1.0, uHReveal * uShowH, isH);
   vec4 mv = modelViewMatrix * vec4(aOffset + position * r, 1.0);
   vNormal = normalMatrix * normal;
   vViewPos = -mv.xyz;
-  vColor = aColor;
+  vColor = mix(aColor, vec3(dot(aColor, vec3(0.213, 0.715, 0.072))), uMono);
   gl_Position = projectionMatrix * mv;
 }
 `;
