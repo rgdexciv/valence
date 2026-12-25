@@ -3,7 +3,7 @@
 import { type DragEvent, useState } from "react";
 import type { Armed, Tool } from "@/canvas/scene";
 import { FRAGMENTS, QUICK_ELEMENTS, RINGS } from "@/lib/fragments";
-import { cpk } from "@/lib/swatch";
+import { cpk, swatch } from "@/lib/swatch";
 import { newSketch, setArmed, setPanel, setRing, setTool, useWorkspace } from "@/store/workspace";
 import { Formula, Icon, Section } from "./ui";
 
@@ -33,7 +33,7 @@ function dragStart(e: DragEvent, armed: Armed) {
   e.dataTransfer.effectAllowed = "copy";
 }
 
-function Tools({ ids }: { ids: boolean }) {
+function Tools({ rail = false }: { rail?: boolean }) {
   const flat = useWorkspace((s) => s.flat);
   const tool = useWorkspace((s) => s.tool);
   return TOOLS.map((t) => {
@@ -47,10 +47,11 @@ function Tools({ ids }: { ids: boolean }) {
         title={usable ? `${t.label}${t.key ? ` (${t.key})` : ""}` : HINTS[t.id][flat ? 0 : 1]}
         disabled={!usable}
         onClick={() => setTool(t.id)}
-        data-testid={ids ? `tool-${t.id}` : undefined}
+        data-testid={rail ? undefined : `tool-${t.id}`}
       >
         <t.icon />
         {t.label}
+        {!rail && t.key && <kbd aria-hidden="true">{t.key}</kbd>}
       </button>
     );
   });
@@ -61,8 +62,8 @@ export function ToolRail() {
   const hidden = useWorkspace((s) => s.latticeOn);
   if (hidden) return null;
   return (
-    <div role="toolbar" aria-label="Tools" aria-orientation="vertical" className="dock z-10 flex w-[68px] shrink-0 flex-col items-center gap-1 border-r py-2 max-md:hidden">
-      <Tools ids />
+    <div role="toolbar" aria-label="Tools" aria-orientation="vertical" className="dock z-10 flex w-[68px] shrink-0 flex-col items-center gap-1 border-r py-2 max-md:hidden xl:hidden">
+      <Tools rail />
     </div>
   );
 }
@@ -84,15 +85,15 @@ export function Dock() {
   return (
     <aside
       aria-label="Tools, elements and fragments"
-      className={`dock z-10 flex-col max-xl:absolute max-xl:bottom-0 max-xl:z-30 max-xl:border-t max-md:inset-x-0 max-md:max-h-[62%] md:max-xl:left-[68px] md:max-xl:top-0 md:max-xl:border-t-0 md:w-[264px] md:shrink-0 md:border-r ${open ? "max-xl:flex" : "max-xl:hidden"} ${focus ? "xl:hidden" : "xl:flex"}`}
+      className={`dock palette z-10 flex-col max-xl:absolute max-xl:bottom-0 max-xl:z-30 max-xl:border-t max-md:inset-x-0 max-md:max-h-[62%] md:max-xl:left-[68px] md:max-xl:top-0 md:max-xl:border-t-0 md:w-[288px] md:shrink-0 md:border-r ${open ? "max-xl:flex" : "max-xl:hidden"} ${focus ? "xl:hidden" : "xl:flex"}`}
     >
-      <div className="flex justify-between border-b border-line px-3 py-2 md:hidden" role="toolbar" aria-label="Tools">
-        <Tools ids={false} />
-      </div>
       <div className="scroll min-h-0 flex-1">
         <section className="px-4 py-4">
-          <h2 className="text-[15px] font-bold tracking-[-0.01em]">{TOOLS.find((t) => t.id === tool)?.label}</h2>
-          <p className="mt-1 min-h-[54px] text-[12.5px] leading-[1.45] text-ink-2">{HINTS[tool][flat ? 0 : 1]}</p>
+          <h2 className="label mb-3">Tools</h2>
+          <div className="tool-grid" role="group" aria-label="Editing tools">
+            <Tools />
+          </div>
+          <p className="mt-3 text-[12.5px] leading-[1.5] text-ink-2">{HINTS[tool][flat ? 0 : 1]}</p>
           <button className="ctl ctl-quiet mt-2 w-full sm:hidden" onClick={newSketch}>
             <Icon.plus />
             New sketch
@@ -100,13 +101,14 @@ export function Dock() {
         </section>
 
         <Section title="Elements">
-          <div className="grid grid-cols-4 gap-1">
+          <div className="elements grid grid-cols-6 gap-1">
             {quick.map((e) => {
               const on = armed.kind === "element" && armed.z === e.z && tool === "build";
               return (
                 <button
                   key={e.z}
-                  className="cell h-9 text-[13.5px]"
+                  className="cell element"
+                  style={{ "--element": cpk(e.color), "--symbol": swatch(e.color) } as React.CSSProperties}
                   data-on={on}
                   aria-pressed={on}
                   title={`${e.name}. Click, or drag it onto an atom.`}
@@ -116,7 +118,7 @@ export function Dock() {
                   onClick={() => setArmed({ kind: "element", z: e.z })}
                   data-testid={`el-${e.sym}`}
                 >
-                  <span className="ball" style={{ "--ball": cpk(e.color) } as React.CSSProperties} />
+                  {!e.custom && <span aria-hidden="true">{e.z}</span>}
                   {e.sym}
                 </button>
               );
@@ -124,10 +126,10 @@ export function Dock() {
           </div>
           <div className="mt-2 grid grid-cols-2 gap-1">
             <button className="ctl ctl-quiet !px-1 text-[12.5px]" onClick={() => setPanel("table")} data-testid="open-table">
-              All elements
+              <Icon.table />All elements
             </button>
             <button className="ctl ctl-quiet !px-1 text-[12.5px]" onClick={() => setPanel("custom")} data-testid="open-custom">
-              Invent one
+              <Icon.plus />Custom
             </button>
           </div>
         </Section>
@@ -148,7 +150,7 @@ export function Dock() {
         )}
 
         <Section title="Groups">
-          <div className="mb-2 flex gap-0.5" role="tablist" aria-label="Kind of group">
+          <div className="group-tabs mb-2 flex gap-0.5" role="tablist" aria-label="Kind of group">
             {FRAGMENTS.map((g, i) => (
               <button key={g.group} role="tab" aria-selected={group === i} className="ctl !min-h-8 flex-1 !px-1 text-[12.5px]" data-on={group === i} onClick={() => setGroup(i)}>
                 {g.group}
@@ -170,7 +172,7 @@ export function Dock() {
                     onClick={() => setArmed({ kind: "fragment", smiles: f.smiles, name: f.name })}
                     data-testid={`frag-${f.name}`}
                   >
-                    {f.name}
+                    <span className="flex items-center gap-2"><span className="grip" aria-hidden="true" />{f.name}</span>
                     <span className="num font-medium text-ink-2">
                       <Formula value={f.formula} />
                     </span>

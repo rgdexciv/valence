@@ -44,7 +44,7 @@ export function AtlasDrawer() {
           </span>
           <input className="field !pl-9" type="search" placeholder="Search by name, formula or class" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search the atlas" data-testid="atlas-search" />
         </div>
-        <div className="mt-2 flex gap-0.5" role="tablist">
+        <div className="atlas-tabs mt-2 flex gap-0.5" role="tablist">
           {tabs.map((t) => (
             <button key={t.id} role="tab" aria-selected={tab === t.id} className="ctl !min-h-8 !px-2.5 text-[12.5px]" data-on={tab === t.id} onClick={() => setTab(t.id)}>
               {t.label}

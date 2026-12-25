@@ -39,8 +39,8 @@ export function SmilesBar() {
   };
 
   return (
-    <footer className="dock z-40 flex items-center gap-1 border-t pl-4 pr-2">
-      <label htmlFor="smiles" className="label shrink-0">
+    <footer className="dock smiles-bar z-40 flex items-center gap-1 border-t pl-4 pr-2">
+      <label htmlFor="smiles" className="shrink-0 font-bold text-signal">
         SMILES
       </label>
       <form
@@ -52,7 +52,7 @@ export function SmilesBar() {
       >
         <input
           id="smiles"
-          className="field code !min-h-9 !border-transparent !bg-transparent text-[13.5px]"
+          className="field code !min-h-9  text-[13.5px]"
           value={latticeOn ? "" : value}
           disabled={latticeOn}
           placeholder={latticeOn ? "Lattice mode" : "Paste a SMILES string and press Enter, e.g. CC(=O)Oc1ccccc1C(=O)O"}
@@ -79,11 +79,11 @@ export function SmilesBar() {
       <button className="ctl !px-2" onClick={copy} disabled={!smiles || latticeOn} aria-label={copied ? "Copied" : "Copy SMILES"} title="Copy SMILES">
         {copied ? <Icon.check /> : <Icon.copy />}
       </button>
-      <button className="ctl !px-2 max-sm:hidden" onClick={downloadMol} disabled={!smiles || latticeOn} aria-label="Download as a MOL file" title="Download as a MOL file">
-        <Icon.download />
+      <button className="ctl !px-2 max-sm:hidden" onClick={downloadMol} disabled={!smiles || latticeOn} aria-label="Export MOL" title="Download as a MOL file">
+        <Icon.download /><span className="max-md:hidden">Export MOL</span>
       </button>
-      <button className="ctl !px-2 max-sm:hidden" onClick={() => file.current?.click()} aria-label="Open a MOL or SDF file" title="Open a MOL or SDF file">
-        <Icon.upload />
+      <button className="ctl !px-2 max-sm:hidden" onClick={() => file.current?.click()} aria-label="Import a MOL or SDF file" title="Open a MOL or SDF file">
+        <Icon.upload /><span className="max-md:hidden">Import</span>
       </button>
       <input ref={file} type="file" accept=".mol,.sdf,.mdl,chemical/x-mdl-molfile" className="hidden" onChange={(e) => void open(e.target.files?.[0])} />
     </footer>

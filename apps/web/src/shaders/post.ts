@@ -114,7 +114,13 @@ void main() {
   col = mix(col, neutral(col), uSolid);
   // a trace of light on the backdrop keeps dark atoms off dead black
   vec2 q = (vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
-  col += (1.0 - c.a) * 0.0065 * uSolid * exp(-dot(q, q) * 5.5);
+  vec3 backdrop = vec3(0.002, 0.004, 0.008);
+  backdrop += vec3(0.005, 0.018, 0.029) * exp(-dot(q, q) * 5.8);
+  // Screen-space registration dots stay still while the model orbits. Fade out on the 2D grid.
+  vec2 dotPos = mod(gl_FragCoord.xy, 28.0) - 14.0;
+  float dots = 1.0 - smoothstep(0.25, 1.3, length(dotPos));
+  backdrop += vec3(0.014, 0.022, 0.029) * dots * uSolid;
+  col += (1.0 - c.a) * backdrop;
   gl_FragColor = vec4(col, 1.0);
   #include <colorspace_fragment>
   gl_FragColor.rgb += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;

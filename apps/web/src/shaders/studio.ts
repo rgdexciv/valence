@@ -52,8 +52,8 @@ vec3 room(vec3 r, float soft, float sh) {
   float up = 0.5 + 0.5 * r.y;
   vec3 c = mix(vec3(0.012), vec3(0.11), up * up);
   c += vec3(1.0, 0.985, 0.96) * 4.2 * panel(r, KEY, vec2(0.42, 0.3), soft) * mix(0.25, 1.0, sh);
-  c += vec3(0.80, 0.90, 1.0) * 1.5 * panel(r, vec3(-0.95, 0.12, -0.18), vec2(0.2, 1.3), soft);
-  c += vec3(1.0) * 0.8 * panel(r, vec3(0.96, -0.05, -0.28), vec2(0.14, 1.3), soft);
+  c += vec3(0.34, 0.85, 1.0) * 2.8 * panel(r, vec3(-0.95, 0.12, -0.18), vec2(0.2, 1.3), soft);
+  c += vec3(0.54, 0.68, 1.0) * 1.8 * panel(r, vec3(0.96, -0.05, -0.28), vec2(0.14, 1.3), soft);
   return c;
 }
 
@@ -65,12 +65,14 @@ vec3 studio(vec3 base, vec3 n, vec3 v, float ao, float metal) {
   float front = max(dot(n, v), 0.0);
   float hemi = 0.5 + 0.5 * n.y;
   // key, a broad fill from the camera side, and a little bounce from below
-  vec3 light = vec3(1.0, 0.985, 0.965) * diff * 1.32 + vec3(0.94, 0.97, 1.0) * (0.12 + 0.36 * front + 0.14 * hemi);
-  vec3 body = base * light * mix(0.78, 1.0, ao);
+  vec3 light = vec3(1.0, 0.985, 0.965) * diff * 1.32 + vec3(0.78, 0.88, 1.0) * (0.06 + 0.19 * front + 0.15 * hemi);
+  // A cool grazing light separates the unlit edges of neighbouring spheres.
+  vec3 rim = vec3(0.19, 0.58, 0.72) * pow(1.0 - front, 2.8) * (0.55 - 0.35 * n.x);
+  vec3 body = rim + pow(base, vec3(1.38)) * light * mix(0.78, 1.0, ao);
 
   float f = pow(1.0 - front, 5.0);
   vec3 r = reflect(-v, n);
-  vec3 coat = room(r, 0.16, sh) * (0.05 + 0.55 * f) * mix(0.5, 1.0, ao);
+  vec3 coat = room(r, 0.115, sh) * (0.085 + 0.55 * f) * mix(0.5, 1.0, ao);
   vec3 steel = room(r, 0.34, sh) * mix(base, vec3(1.0), f) * 0.95 + base * light * 0.34;
   vec3 col = mix(body + coat, steel, metal);
 

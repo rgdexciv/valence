@@ -152,7 +152,7 @@ export function OrbitalPanel() {
   const selected = useWorkspace((s) => s.atomInfo);
 
   return (
-    <Sheet open={open} from="bottom" label="Orbitals" className="float absolute inset-x-2 bottom-[72px] z-10 md:inset-x-auto md:bottom-auto md:left-4 md:top-4 md:w-[284px]">
+    <Sheet open={open} from="bottom" label="Orbitals" className="float absolute inset-x-2 bottom-[86px] z-10 md:inset-x-auto md:bottom-auto md:left-4 md:top-4 md:w-[284px]">
       <div className="flex items-center gap-1 border-b border-line p-1.5">
         <button className="ctl !min-h-8 flex-1" data-on={o.kind === "mo"} aria-pressed={o.kind === "mo"} onClick={() => showOrbital({ kind: "mo" })} data-testid="orb-mo">
           Molecular (π)

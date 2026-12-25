@@ -81,7 +81,7 @@ export function Viewport({ stage = false }: { stage?: boolean }) {
       <svg ref={overlay} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" />
       <div ref={tags} className="pointer-events-none absolute inset-0 overflow-hidden" data-stereo={stereo} aria-hidden="true" />
 
-      <div className={`pointer-events-none absolute ${stage ? "bottom-[calc(var(--u,10px)*2.6)] left-1/2 -translate-x-1/2" : "bottom-6 right-5 max-md:hidden"} ${ready && !empty && showScale ? "" : "invisible"}`}>
+      <div className={`pointer-events-none absolute ${stage ? "bottom-[calc(var(--u,10px)*2.6)] left-1/2 -translate-x-1/2" : "ruler"} ${ready && !empty && showScale ? "" : "invisible"}`}>
         <div ref={scale} className="scale relative" role="img" aria-label="Scale bar" />
       </div>
 
@@ -103,8 +103,8 @@ export function Viewport({ stage = false }: { stage?: boolean }) {
         <div className="pointer-events-none absolute inset-x-0 bottom-10 grid place-items-center px-6">
           {/* the hint never takes clicks from the grid: only its buttons do */}
           <div className="max-w-sm text-center">
-            <h1 className="text-[22px] font-bold tracking-[-0.02em]">Draw something flat</h1>
-            <p className="mt-1.5 text-[13.5px] leading-snug text-ink-2">Click the grid to place atoms and drag between them to bond. Then fold it and watch the force field find its shape.</p>
+            <h1 className="text-[22px] font-bold tracking-[-0.02em]">Start a new sketch</h1>
+            <p className="mt-1.5 text-[13.5px] leading-snug text-ink-2">Place atoms on the grid and drag between them to create bonds, or try a starter molecule.</p>
             <div className="mt-3 flex flex-wrap justify-center gap-1.5">
               {STARTERS.map((s) => (
                 <button key={s.name} className="ctl ctl-quiet pointer-events-auto" onClick={() => loadSmiles(s.smiles, false)}>

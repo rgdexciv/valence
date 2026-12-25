@@ -52,9 +52,9 @@ const TILT = { polar: 0.7, azimuth: -0.42 };
 const TOP = { polar: 0.0015, azimuth: 0 };
 const AROMATIC = 4;
 
-// The interface is achromatic. Colour on the canvas is the elements' own, plus one signal
+// Colour on the canvas is the elements' own, plus one signal
 // colour for what the user is touching and the two orbital phases.
-const SIGNAL = "#7cc4ff";
+const SIGNAL = "#54ead2";
 const INK = "#f4f4f5";
 const PHASE_POS = "#4f93ff";
 const PHASE_NEG = "#f0525a";
@@ -735,6 +735,7 @@ export class ValenceScene {
       this.studio.render(this.scene, this.over, this.camera, this.stageCentre, this.stageRadius, this.latticeOn ? 1 : 1 - this.shared.uFlat.value);
       this.placeTags();
       this.drawScale();
+      this.drawAxes();
     }
   };
 
@@ -745,6 +746,7 @@ export class ValenceScene {
     const h = Math.max(p.clientHeight, 2);
     this.renderer.setSize(w, h, false);
     this.studio.resize();
+    this.drawTrace();
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.overlay.setAttribute("viewBox", `0 0 ${w} ${h}`);
@@ -795,9 +797,9 @@ export class ValenceScene {
     const w = Math.max(this.dom.clientWidth, 1);
     const h = Math.max(this.dom.clientHeight, 1);
     const ins = this.insets;
-    const above = ins ? ins.top * h : 28;
+    const above = ins ? ins.top * h : Math.min(94, h * 0.18);
     // on a phone the orbital panel takes the lower half of the stage
-    const below = ins ? ins.bottom * h : this.view === "orbital" && w < 768 ? Math.min(384, h * 0.52) : 84;
+    const below = ins ? ins.bottom * h : this.view === "orbital" && w < 768 ? Math.min(384, h * 0.52) : Math.min(106, h * 0.22);
     const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     const ty = tan * Math.max((h - above - below) / h, 0.3);
     const tx = tan * (w / h) * (ins ? Math.max(1 - 2 * ins.side, 0.5) : Math.max((w - 40) / w, 0.5));
@@ -813,6 +815,16 @@ export class ValenceScene {
     c.y -= ((below - above) / 2 / h) * 2 * tan * dist;
     const target = new THREE.Vector3().addScaledVector(right, c.x).addScaledVector(up, c.y).addScaledVector(dir, c.z);
     return { target, dist };
+  }
+
+  zoomBy(factor: number) {
+    if (this.timeline?.isActive()) return;
+    this.framing?.kill();
+    this.touched = true;
+    const { polar, azimuth, radius } = this.orbitNow();
+    this.setOrbit(polar, azimuth, THREE.MathUtils.clamp(radius / factor, this.controls.minDistance, this.controls.maxDistance));
+    this.controls.update();
+    this.dirty = true;
   }
 
   /** Centre the camera on the molecule, keeping the viewing direction. */
@@ -2036,7 +2048,7 @@ export class ValenceScene {
       this.trace.copyWithin(0, 1);
       this.trace[this.trace.length - 1] = e;
     }
-    if (this.frameNo % 2 === 0) this.drawTrace();
+    this.drawTrace();
   }
 
   private drawTrace() {
@@ -2047,28 +2059,29 @@ export class ValenceScene {
     const dpr = Math.min(window.devicePixelRatio, 2);
     const w = c.clientWidth;
     const h = c.clientHeight;
-    if (c.width !== Math.round(w * dpr)) {
+    if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
       c.width = Math.round(w * dpr);
       c.height = Math.round(h * dpr);
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
+    const floor = this.traceFloor();
     const n = this.traceLen;
     if (n < 2) return;
     let lo = Infinity;
     let hi = -Infinity;
     for (let i = 0; i < n; i++) {
       // log scale: the first steps of a fold shed thousands of kcal/mol
-      const v = Math.log10(Math.max(this.trace[i] - this.traceFloor(), 0) + 1);
+      const v = Math.log10(Math.max(this.trace[i] - floor, 0) + 1);
       lo = Math.min(lo, v);
       hi = Math.max(hi, v);
     }
     const span = Math.max(hi - lo, 1e-3);
     const y = (i: number) => {
-      const v = Math.log10(Math.max(this.trace[i] - this.traceFloor(), 0) + 1);
-      return h - 3 - ((v - lo) / span) * (h - 8);
+      const v = Math.log10(Math.max(this.trace[i] - floor, 0) + 1);
+      return h - 8 - ((v - lo) / span) * (h - 14);
     };
-    const x = (i: number) => (i / (Math.max(n, 48) - 1)) * (w - 4) + 2;
+    const x = (i: number) => (i / (n - 1)) * (w - 10) + 5;
     const line = new Path2D();
     line.moveTo(x(0), y(0));
     for (let i = 1; i < n; i++) line.lineTo(x(i), y(i));
@@ -2076,17 +2089,51 @@ export class ValenceScene {
     area.lineTo(x(n - 1), h);
     area.lineTo(x(0), h);
     const fade = ctx.createLinearGradient(0, 0, 0, h);
-    fade.addColorStop(0, "rgba(255,255,255,0.16)");
-    fade.addColorStop(1, "rgba(255,255,255,0)");
+    fade.addColorStop(0, "rgba(84,234,210,0.35)");
+    fade.addColorStop(1, "rgba(84,234,210,0.03)");
     ctx.fillStyle = fade;
     ctx.fill(area);
-    ctx.strokeStyle = INK;
+    ctx.strokeStyle = SIGNAL;
     ctx.lineWidth = 1.5;
     ctx.lineJoin = "round";
     ctx.stroke(line);
     ctx.beginPath();
     ctx.arc(x(n - 1), y(n - 1), 2.5, 0, Math.PI * 2);
+    ctx.fillStyle = SIGNAL;
+    ctx.fill();
+  }
+
+  private axes: HTMLCanvasElement | null = null;
+
+  attachAxes(canvas: HTMLCanvasElement | null) {
+    this.axes = canvas;
+    this.dirty = true;
+  }
+
+  // Project the three world basis vectors with the same camera rotation as the molecule.
+  private drawAxes() {
+    const ctx = this.axes?.getContext("2d");
+    if (!ctx) return;
+    const m = this.camera.matrixWorldInverse.elements;
+    ctx.setTransform(2, 0, 0, 2, 80, 80);
+    ctx.clearRect(-40, -40, 80, 80);
+    ctx.lineWidth = 1.6;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = "600 11px system-ui";
+    for (const i of [0, 4, 8].sort((a, b) => m[a + 2] - m[b + 2])) {
+      const x = m[i], y = -m[i + 1];
+      const color = ["#ff8797", "#54ead2", "#7ab1ff"][i / 4];
+      ctx.strokeStyle = ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(24 * x, 24 * y);
+      ctx.stroke();
+      if (Math.hypot(x, y) > 0.32) ctx.fillText("XYZ"[i / 4], 33 * x, 33 * y);
+    }
     ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.arc(0, 0, 3, 0, Math.PI * 2);
     ctx.fill();
   }
 

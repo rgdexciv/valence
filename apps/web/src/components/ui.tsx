@@ -13,6 +13,15 @@ function Svg({ children, ...p }: SVGProps<SVGSVGElement>) {
 }
 
 export const Icon = {
+  bench: () => <Svg><path d="m5 6 9 2-4 7-5-9Z"/><circle cx="5" cy="6" r="2.5" fill="currentColor"/><circle cx="14" cy="8" r="2"/><circle cx="10" cy="15" r="1.8"/></Svg>,
+  inspect: () => <Svg><path d="M2 10h4l2-6 4 12 2-6h4"/></Svg>,
+  minus: () => <Svg><path d="M4 10h12"/></Svg>,
+  spin: () => <Svg><path d="M5 6C-1 9 3 14 10 14s11-5 5-8M6 11l4 3-4 3"/><circle cx="10" cy="7" r="2.6"/></Svg>,
+  sticks: () => <Svg><circle cx="5" cy="12" r="3"/><circle cx="11" cy="5" r="2"/><circle cx="15" cy="14" r="2.5"/><path d="m7 10 3-3m2 0 2 5"/></Svg>,
+  fill: () => <Svg><circle cx="7" cy="12" r="5"/><path d="M7 7a5 5 0 1 1 5 6"/></Svg>,
+  cloud: () => <Svg><ellipse cx="10" cy="10" rx="8" ry="7" strokeDasharray="1 3"/><circle cx="10" cy="10" r="4" strokeDasharray="1 2.5"/><circle cx="10" cy="10" r="1"/></Svg>,
+  surface: () => <Svg><path d="M2 12c2-6 4 1 8-6 3-6 6 3 8 2M2 15c2-6 4 1 8-6 3-6 6 3 8 2M2 18c2-6 4 1 8-6 3-6 6 3 8 2"/></Svg>,
+  orbital: () => <Svg>{[0,60,120].map(a=><ellipse key={a} cx="10" cy="10" rx="8.5" ry="3.4" transform={`rotate(${a} 10 10)`}/>)}</Svg>,
   select: () => (
     <Svg>
       <path d="M5 3.5 14.5 10l-4.2 1 -1.4 4.3L5 3.5Z" />
@@ -190,13 +199,15 @@ export const Icon = {
   ),
 };
 
-/** The Valence mark: a nucleus, its valence shell, and the one electron that does the work. */
-export function Mark({ size = 22 }: { size?: number }) {
+/** Two bonds meet at the vertex of the V. */
+export function Mark({ size = 30 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="12" cy="12" r="8.6" fill="none" stroke="#909090" strokeWidth="1.7" />
-      <circle cx="12" cy="12" r="3.6" fill="#f4f4f5" />
-      <circle cx="18.1" cy="5.9" r="3.1" fill="#ff2a2a" stroke="#08080a" strokeWidth="1.4" />
+      <path d="M4 5.5 12 19 20 5.5" fill="none" stroke="#54ead2" strokeWidth="3.3" />
+      <circle cx="4" cy="5.5" r="3.5" fill="#54ead2" />
+      <circle cx="20" cy="5.5" r="3.5" fill="#54ead2" />
+      <circle cx="12" cy="18" r="4.3" stroke="#0d121a" strokeWidth="1.3" fill="#54ead2" />
+      <circle cx="12" cy="7.5" r="2.5" fill="#f1f8ff" />
     </svg>
   );
 }

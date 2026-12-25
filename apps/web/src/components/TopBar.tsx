@@ -1,6 +1,6 @@
 "use client";
 
-import { frame, newSketch, setLattice, setPanel, useWorkspace } from "@/store/workspace";
+import { newSketch, setLattice, setPanel, useWorkspace } from "@/store/workspace";
 import { Icon, Mark } from "./ui";
 
 export function TopBar() {
@@ -11,31 +11,33 @@ export function TopBar() {
   const inspectorOpen = useWorkspace((s) => s.inspectorOpen);
 
   return (
-    <header className="dock z-40 flex items-center gap-1 border-b px-2 md:pl-4">
-      <div className="flex items-center gap-2.5 max-md:pl-1">
+    <header className="dock mast z-40 flex items-center border-b">
+      <div className="brand flex items-center">
         <Mark />
-        <span className="text-[15px] font-bold tracking-[-0.02em] max-sm:hidden">Valence</span>
+        <span>Valence</span>
       </div>
-
-      <div className="ml-auto flex items-center gap-1">
-        <button className="ctl" data-on={panel === "atlas"} onClick={() => setPanel("atlas")} aria-label="Atlas" data-testid="open-atlas">
+      <nav aria-label="Workspace" className="flex h-full items-center">
+        <button className="ctl max-md:hidden" data-on={!latticeOn && panel !== "atlas"} onClick={() => {
+          if (latticeOn) setLattice(null);
+          else if (panel) setPanel(panel);
+        }}>
+          <Icon.bench />Workbench
+        </button>
+        <button className="ctl" data-on={panel === "atlas"} onClick={() => setPanel("atlas")} aria-label="Atlas" title="Chemical Atlas" data-testid="open-atlas">
           <Icon.atlas />
           <span className="max-md:hidden">Atlas</span>
         </button>
-        <button className="ctl" data-on={latticeOn} onClick={() => (latticeOn ? setLattice(null) : setLattice({}))} aria-label="Lattice" data-testid="open-lattice">
+        <button className="ctl" data-on={latticeOn && panel !== "atlas"} onClick={() => {
+          if (panel) setPanel(panel);
+          setLattice(latticeOn ? null : {});
+        }} aria-pressed={latticeOn} aria-label="Lattice" title="Crystal lattice" data-testid="open-lattice">
           <Icon.lattice />
           <span className="max-md:hidden">Lattice</span>
         </button>
-        <button className="ctl" data-on={panel === "present"} onClick={() => setPanel("present")} aria-label="Present" data-testid="open-present">
-          <Icon.screen />
-          <span className="max-md:hidden">Present</span>
-        </button>
-        <span className="mx-1.5 h-5 w-px bg-line-strong max-sm:hidden" />
-        <button className="ctl !px-2 max-sm:hidden" onClick={newSketch} aria-label="New sketch" title="New sketch">
-          <Icon.plus />
-        </button>
-        <button className="ctl !px-2 max-sm:hidden" onClick={frame} aria-label="Centre the view" title="Centre the view (0)">
-          <Icon.frame />
+      </nav>
+      <div className="ml-auto flex items-center gap-1">
+        <button className="ctl ctl-quiet max-sm:hidden" onClick={newSketch} aria-label="New sketch" title="New sketch">
+          <Icon.plus /><span className="max-lg:hidden">New sketch</span>
         </button>
         <button
           className="ctl !px-2 max-xl:hidden"
@@ -49,6 +51,7 @@ export function TopBar() {
           <Icon.focus />
         </button>
         <button
+          disabled={latticeOn}
           className="ctl !px-2 xl:hidden"
           data-on={dockOpen}
           aria-pressed={dockOpen}
@@ -58,6 +61,7 @@ export function TopBar() {
           <Icon.dock />
         </button>
         <button
+          disabled={latticeOn}
           className="ctl !px-2 xl:hidden"
           data-on={inspectorOpen}
           aria-pressed={inspectorOpen}
@@ -65,6 +69,10 @@ export function TopBar() {
           onClick={() => useWorkspace.setState({ inspectorOpen: !inspectorOpen, dockOpen: false })}
         >
           <Icon.panel />
+        </button>
+        <button className="ctl ctl-solid md:ml-2" aria-expanded={panel === "present"} onClick={() => setPanel("present")} aria-label="Present" title="Present" data-testid="open-present">
+          <Icon.screen />
+          <span className="max-md:hidden">Present</span>
         </button>
       </div>
     </header>

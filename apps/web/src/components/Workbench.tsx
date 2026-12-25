@@ -10,6 +10,7 @@ import { CustomElementDialog, LatticePanel, OrbitalPanel, Toast } from "./Panels
 import { PeriodicTable } from "./PeriodicTable";
 import { SmilesBar } from "./SmilesBar";
 import { TopBar } from "./TopBar";
+import { SceneControls } from "./SceneControls";
 import { ViewBar } from "./ViewBar";
 import { PresentBar } from "./present/PresentBar";
 import { PresentPanel } from "./present/PresentPanel";
@@ -74,14 +75,15 @@ export default function Workbench() {
   }, []);
 
   return (
-    <main className="fixed inset-0 grid grid-cols-[minmax(0,1fr)] grid-rows-[48px_minmax(0,1fr)_48px] bg-ground">
+    <main className="workbench fixed inset-0 grid grid-cols-[minmax(0,1fr)] bg-ground">
       <TopBar />
       <div className="relative flex min-h-0">
         <ToolRail />
         <Dock />
         <LatticePanel />
-        <div className="relative min-w-0 flex-1">
+        <div className="viewport relative min-w-0 flex-1">
           <Viewport />
+          {ready && <SceneControls />}
           <PresentBar />
           <OrbitalPanel />
           <ViewBar />

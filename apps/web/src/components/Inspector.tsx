@@ -3,14 +3,14 @@
 import { useEffect, useRef } from "react";
 import type { MetalCentre } from "@/wasm/engine";
 import { deleteSelection, getScene, ringFlip, setBondOrder, setCharge, setIsotope, toggleDipole, useWorkspace } from "@/store/workspace";
-import { Formula, Icon, PointGroup, Row, Section } from "./ui";
+import { Icon, PointGroup, Row, Section } from "./ui";
 
 const TERMS: { label: string; color: string }[] = [
-  { label: "Bond stretch", color: "#f4f4f5" },
-  { label: "Angle bend", color: "#b3b3ba" },
-  { label: "Torsion", color: "#7d7d86" },
-  { label: "Out of plane", color: "#4f4f57" },
-  { label: "Steric clash", color: "#f0525a" },
+  { label: "Bond stretch", color: "#54ead2" },
+  { label: "Angle bend", color: "#6ba7ff" },
+  { label: "Torsion", color: "#b297ff" },
+  { label: "Out of plane", color: "#ffc379" },
+  { label: "Steric clash", color: "#ff768b" },
 ];
 
 export function Inspector() {
@@ -27,7 +27,6 @@ export function Inspector() {
   const ready = useWorkspace((s) => s.ready);
   const latticeOn = useWorkspace((s) => s.latticeOn);
   const focus = useWorkspace((s) => s.focus);
-  const title = useWorkspace((s) => s.title);
   const trace = useRef<HTMLCanvasElement>(null);
 
   // re-attach when the panel opens too: a hidden canvas has no size to draw into
@@ -35,7 +34,7 @@ export function Inspector() {
     if (!ready || flat) return;
     getScene()?.attachTrace(trace.current);
     return () => getScene()?.attachTrace(null);
-  }, [ready, flat, open, focus]);
+  }, [ready, flat, open, focus, latticeOn]);
 
   if (latticeOn) return null;
   const s = summary;
@@ -48,27 +47,22 @@ export function Inspector() {
   return (
     <aside
       aria-label="Molecule inspector"
-      className={`dock z-10 flex-col max-xl:absolute max-xl:bottom-0 max-xl:right-0 max-xl:z-30 max-md:inset-x-0 max-md:max-h-[62%] max-md:border-t md:w-[300px] md:shrink-0 md:border-l md:max-xl:top-0 ${open ? "max-xl:flex" : "max-xl:hidden"} ${focus ? "xl:hidden" : "xl:flex"}`}
+      className={`dock inspector z-10 flex-col max-xl:absolute max-xl:bottom-0 max-xl:right-0 max-xl:z-30 max-md:inset-x-0 max-md:max-h-[62%] max-md:border-t md:w-[306px] md:shrink-0 md:border-l md:max-xl:top-0 ${open ? "max-xl:flex" : "max-xl:hidden"} ${focus ? "xl:hidden" : "xl:flex"}`}
     >
       <div className="scroll min-h-0 flex-1">
         <section className="px-4 py-4">
+          <h2 className="label mb-3 flex items-center gap-2"><Icon.inspect />Inspector</h2>
           {empty ? (
-            <>
-              <h1 className="text-[20px] font-bold leading-tight tracking-[-0.02em]">Empty grid</h1>
-              <p className="mt-1 text-[13px] text-ink-2">Pick an element on the left and click the grid, or paste a SMILES string below.</p>
-            </>
+            <p className="text-ink-2">Pick an element and click the grid, or paste a SMILES string below.</p>
           ) : (
             <>
-              <h1 className="text-[20px] font-bold leading-tight tracking-[-0.02em]">{title ? title.name : <Formula value={s.formula} charge={s.charge} />}</h1>
-              <p className="num mt-1.5 flex flex-wrap gap-x-2.5 text-ink-2">
-                <span className={title ? "font-bold text-ink" : "sr-only"} data-testid="formula">
-                  <Formula value={s.formula} charge={s.charge} />
-                </span>
-                <span>
-                  {s.mw.toFixed(2)} g/mol, {s.atoms} atoms{s.components > 1 ? `, ${s.components} molecules` : ""}
-                </span>
-              </p>
-              {flat && <p className="mt-2 text-[13px] text-ink-2">A flat sketch. Hydrogens are implied. Fold it to see its real shape.</p>}
+              <div className="properties">
+                <div>Atoms<strong>{s.atoms}</strong></div>
+                <div>Bonds<strong>{s.bonds}</strong></div>
+                <div>Charge<strong>{s.charge > 0 ? "+" : ""}{s.charge}</strong></div>
+              </div>
+              {s.components > 1 && <p className="mt-2 text-ink-2">{s.components} molecules</p>}
+              {flat && <p className="mt-3 text-ink-2">Hydrogens are implied. Fold the sketch to inspect its 3D geometry.</p>}
             </>
           )}
         </section>
@@ -78,8 +72,8 @@ export function Inspector() {
             <Section
               title="Strain energy"
               action={
-                <span className="flex items-center gap-1.5 text-[12px] text-ink-2" data-testid="solver-state">
-                  <span className={`h-1.5 w-1.5 rounded-full ${live.settled ? "bg-ink-3" : "bg-signal"}`} />
+                <span className="solver" data-settled={live.settled} data-testid="solver-state">
+                  <span className="h-1.5 w-1.5 rounded-full bg-current" />
                   {live.settled ? "At rest" : "Relaxing"}
                 </span>
               }
@@ -90,15 +84,15 @@ export function Inspector() {
                 </span>
                 <span className="text-[12px] text-ink-2">kcal/mol</span>
               </div>
-              <canvas ref={trace} className="mt-3 h-14 w-full" aria-label="Energy while the solver relaxes the molecule" role="img" />
+              <canvas ref={trace} className="trace mt-3 h-16 w-full" aria-label="Energy while the solver relaxes the molecule" role="img" />
               {total > 0.005 && (
                 <>
-                  <div className="mt-2 flex h-1 gap-px overflow-hidden bg-ground" aria-hidden="true">
+                  <div className="mt-4 flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-ground" aria-hidden="true">
                     {positive.map((t, i) => (
                       <span key={i} style={{ width: `${(t / total) * 100}%`, background: TERMS[i].color }} />
                     ))}
                   </div>
-                  <ul className="mt-2 space-y-0.5">
+                  <ul className="mt-3 space-y-1.5">
                     {TERMS.map((t, i) => (
                       <li key={t.label} className="flex items-center gap-2 text-[12.5px]">
                         <span className="h-2 w-2 rounded-full" style={{ background: t.color }} />
@@ -109,10 +103,10 @@ export function Inspector() {
                   </ul>
                 </>
               )}
-              <p className="mt-2 text-[11.5px] leading-snug text-ink-3">Classical force-field estimate: compare shapes of one molecule, not different molecules.</p>
+              <p className="mt-2 text-[11.5px] leading-snug text-ink-3">Force-field estimate. Compare only shapes of the same molecule.</p>
             </Section>
 
-            <Section title="Shape">
+            <Section title="Geometry">
               <Row label="Point group">
                 <span className="num" data-testid="point-group">
                   <PointGroup value={pointGroup} />
@@ -122,7 +116,7 @@ export function Inspector() {
                 <span className="num">{(s.dipole ?? 0).toFixed(2)} D</span>
               </Row>
               <button className="ctl ctl-quiet mt-1.5 w-full text-[12.5px]" data-on={showDipole} aria-pressed={showDipole} onClick={toggleDipole}>
-                {showDipole ? "Hide dipole arrow" : "Show dipole arrow (points to δ−)"}
+                {showDipole ? "Hide dipole arrow" : "Show dipole arrow toward δ−"}
               </button>
             </Section>
 
@@ -284,7 +278,7 @@ function Torsion({ profile, angle }: { profile: number[]; angle: number | null }
         {[0, 0.25, 0.5, 0.75, 1].map((f) => (
           <line key={f} x1={f * W} y1={H - 9} x2={f * W} y2={H - 3} stroke="#ffffff3d" />
         ))}
-        <path d={d} fill="none" stroke="#f4f4f5" strokeWidth="1.6" strokeLinejoin="round" />
+        <path d={d} fill="none" stroke="#54ead2" strokeWidth="1.6" strokeLinejoin="round" />
         {mark !== null && (
           <>
             <line x1={mark} y1="2" x2={mark} y2={H - 6} stroke="#7cc4ff" strokeWidth="1.4" />
@@ -350,8 +344,8 @@ function Metal({ m }: { m: MetalCentre }) {
                     return (
                       <g key={k}>
                         <line x1={x} y1={y(l.e)} x2={x + w} y2={y(l.e)} stroke="#84848d" strokeWidth="1.6" />
-                        {e >= 1 && <path d={`M${x + 10} ${y(l.e) - 2} v-11 m-3 3 l3 -3 l3 3`} stroke="#f4f4f5" strokeWidth="1.5" fill="none" />}
-                        {e === 2 && <path d={`M${x + 20} ${y(l.e) - 13} v11 m-3 -3 l3 3 l3 -3`} stroke="#f4f4f5" strokeWidth="1.5" fill="none" />}
+                        {e >= 1 && <path d={`M${x + 10} ${y(l.e) - 2} v-11 m-3 3 l3 -3 l3 3`} stroke="#54ead2" strokeWidth="1.5" fill="none" />}
+                        {e === 2 && <path d={`M${x + 20} ${y(l.e) - 13} v11 m-3 -3 l3 3 l3 -3`} stroke="#54ead2" strokeWidth="1.5" fill="none" />}
                       </g>
                     );
                   })}
