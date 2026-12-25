@@ -269,3 +269,50 @@ for (const size of [
     expect(cramped, "top bar controls neither overlap nor shrink").toBe(0);
   });
 }
+
+test("camera tools change the view without editing the molecule", async ({ page }) => {
+  await open(page);
+  await atRest(page);
+  const camera = page.getByRole("group", { name: "Camera" });
+  const extent = () => page.evaluate(() => {
+    const v = window.__valence;
+    const points = Array.from({ length: v.atomCount() }, (_, i) => v.project(i).x);
+    return Math.max(...points) - Math.min(...points);
+  });
+  const before = await extent();
+  await camera.getByRole("button", { name: "Zoom in" }).click();
+  await expect.poll(extent).toBeGreaterThan(before * 1.1);
+  await camera.getByRole("button", { name: "Zoom out" }).click();
+  await expect.poll(extent).toBeCloseTo(before, 0);
+  const spin = camera.getByRole("button", { name: "Rotate model" });
+  const x = () => page.evaluate(() => window.__valence.project(0).x);
+  const start = await x();
+  await spin.click();
+  await expect.poll(async () => Math.abs((await x()) - start)).toBeGreaterThan(3);
+  await spin.click();
+  await expect(spin).toHaveAttribute("aria-pressed", "false");
+  await camera.getByRole("button", { name: "Centre the view" }).click();
+  await expect(page.getByTestId("formula")).toHaveText("C4H8O");
+});
+
+test("narrow phones retain the model title, rendering controls, Atlas tabs and crystal viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 660 });
+  await open(page);
+  await expect(page.getByTestId("unfold")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Tetrahydrofuran" })).toBeInViewport({ ratio: 1 });
+  const modes = page.getByRole("group", { name: "Rendering" }).getByRole("button");
+  await expect(modes).toHaveCount(5);
+  for (const mode of await modes.all()) await expect(mode).toBeInViewport({ ratio: 1 });
+
+  await page.getByTestId("open-atlas").click();
+  const tabs = page.getByRole("dialog", { name: "Chemical Atlas" }).getByRole("tab");
+  await expect(tabs).toHaveCount(4);
+  for (const tab of await tabs.all()) await expect(tab).toBeInViewport({ ratio: 1 });
+
+  await page.getByTestId("open-lattice").click();
+  const controls = page.getByRole("dialog", { name: "Crystal lattice" });
+  await expect(controls).toBeVisible();
+  const canvas = (await page.getByTestId("canvas").boundingBox())!;
+  expect(canvas.height).toBeGreaterThan(250);
+  expect(canvas.y + canvas.height).toBeLessThanOrEqual((await controls.boundingBox())!.y + 1);
+});
