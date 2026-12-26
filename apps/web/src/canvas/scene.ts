@@ -9,7 +9,7 @@ import { Annotation } from "./annotation";
 import { Studio } from "@/canvas/studio";
 import type { DisplaySettings } from "@/store/display";
 import { pigment, swatch } from "@/lib/swatch";
-import type { CamPose, LabelMode } from "@/remote/protocol";
+import type { CamPose, LabelMode, StageSettings } from "@/remote/protocol";
 import { atomFrag, atomVert, glassFrag, glassVert } from "@/shaders/atoms";
 import { bondFrag, bondVert } from "@/shaders/bonds";
 import { gridFrag, gridVert, volumeFrag, volumeVert } from "@/shaders/volume";
@@ -1795,13 +1795,19 @@ export class ValenceScene {
   // ------------------------------------------------------------------ presenting
 
   /** Stage mode: the canvas only displays. */
-  setPassive(on: boolean) {
-    this.passive = on;
-    this.studio.setPaper(on ? 0.008 : 1, 0);
-    this.shared.uInk.value.set(on ? "#f4f5f6" : INK);
-    this.gridMat.uniforms.uColor.value.set(on ? "#ffffff" : "#25313a");
-    this.dom.style.cursor = on ? "none" : "";
-    if (on) this.cancelGesture();
+  setPassive() {
+    this.passive = true;
+    this.cancelGesture();
+  }
+
+  /** The opaque WebGL surface, drawing ink and labels must agree with the projector theme. */
+  setStageSurface(ground: StageSettings["ground"]) {
+    const dark = ground === "black" || ground === "graphite";
+    this.gridStrength = ground === "grid" ? 0.32 : 0;
+    this.studio.setPaper(ground === "black" ? 0 : ground === "graphite" ? 0.024 : 1, this.gridStrength);
+    this.shared.uInk.value.set(dark ? "#f4f5f6" : INK);
+    this.gridMat.uniforms.uColor.value.set(dark ? "#ffffff" : "#25313a");
+    this.dirty = true;
   }
 
   /** Controller mode: report the user's camera moves through the listener. */

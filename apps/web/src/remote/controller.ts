@@ -13,7 +13,7 @@ import { type Mirror, buildSnapshot, getScene, notify, restingPositions, setMirr
 import { floatsToText, fromBase64Url, randomBytes, toBase64Url } from "./bytes";
 import { deviceId, deviceName, keepAwake, readJson, writeJson } from "./device";
 import { type Carrier, type Envelope, Link } from "./link";
-import { type CamPose, DEFAULT_STAGE, type StageSettings, isNum, isObj, isStr, parseStagePatch } from "./protocol";
+import { type CamPose, DEFAULT_STAGE, type Snapshot, type StageSettings, isNum, isObj, isStr, parseStagePatch } from "./protocol";
 
 /** `offer`: a pairing link was opened and waits for the presenter to say yes. */
 export type PresentPhase = "off" | "offer" | "pairing" | "connecting" | "live" | "lost";
@@ -62,9 +62,10 @@ interface Session {
 }
 
 let session: Session | null = null;
-let pairing: Link | null = null;
+let cancelPairing: (() => void) | null = null;
+let held: Snapshot | null = null;
 /** The secret from a pairing link, held until the presenter confirms. */
-let offered: Uint8Array | null = null;
+let offered: { secret: Uint8Array; mode: Link["mode"] } | null = null;
 let releaseWake: (() => void) | null = null;
 let outbox: Item[] = [];
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -78,13 +79,14 @@ let camLast = 0;
 export function startController() {
   const saved = readJson<Partial<StageSettings>>(SETTINGS);
   if (saved) useWorkspace.setState({ stage: { ...DEFAULT_STAGE, ...parseStagePatch(saved), blank: false } });
-  const m = /(?:^#|&)pair=([A-Za-z0-9_-]{22,})/.exec(window.location.hash);
+  const m = /(?:^#|&)(pair|pairLocal)=([A-Za-z0-9_-]{22})(?:&|$)/.exec(window.location.hash);
   if (m) {
     // the pairing key works once: take it out of the address bar and history
     history.replaceState(null, "", window.location.pathname);
     // a link can come from anywhere, so nothing is shown on another screen until the presenter agrees
-    offered = fromBase64Url(m[1]);
-    set({ phase: "offer", error: null });
+    const local = m[1] === "pairLocal";
+    offered = { secret: fromBase64Url(m[2]), mode: local ? "local" : "relay" };
+    set({ phase: "offer", error: null, local });
     useWorkspace.setState({ panel: "present" });
     return;
   }
@@ -94,9 +96,9 @@ export function startController() {
 
 /** The presenter agreed: pair with the stage whose code was scanned. */
 export function acceptPairing() {
-  const secret = offered;
+  const offer = offered;
   offered = null;
-  if (secret) void pair(secret);
+  if (offer) void pair(offer.secret, offer.mode);
 }
 
 export function declinePairing() {
@@ -111,34 +113,39 @@ function secureEnough(): boolean {
 }
 
 /** Pair with a stage from the secret in its QR code. */
-async function pair(secret: Uint8Array) {
+async function pair(secret: Uint8Array, mode: Link["mode"]) {
   stopPresenting(false);
   if (!secureEnough()) return;
-  set({ phase: "pairing", error: null, local: false });
+  set({ phase: "pairing", error: null, local: mode === "local" });
   const hello = { dev: deviceId(), name: deviceName() };
-  let welcomed = false;
-  const link = await Link.open(secret, "controller", "relay", {
+  const pending: { link?: Link; retry?: ReturnType<typeof setInterval>; giveUp?: ReturnType<typeof setTimeout> } = {};
+  const cancel = () => {
+    cancelPairing = null;
+    clearInterval(pending.retry);
+    clearTimeout(pending.giveUp);
+    pending.link?.close();
+  };
+  cancelPairing = cancel;
+  const link = await Link.open(secret, "controller", mode, {
     message: (e) => {
-      if (e.t !== "welcome" || welcomed || e.r !== link.id || !isObj(e.d) || !isStr(e.d.s, 64)) return;
-      welcomed = true;
-      clearInterval(retry);
-      clearTimeout(giveUp);
-      setTimeout(() => link.close(), 1500);
-      if (pairing === link) pairing = null;
-      void connect(fromBase64Url(e.d.s), "relay");
+      if (cancelPairing !== cancel || e.t !== "welcome" || e.r !== link.id || !isObj(e.d) || !isStr(e.d.s, 64)) return;
+      cancel();
+      void connect(fromBase64Url(e.d.s), mode);
     },
     gap: () => {},
-    status: (st) => set({ carrier: st.carrier, brokers: st.brokers }),
+    status: (st) => {
+      if (cancelPairing === cancel) set({ carrier: st.carrier, brokers: st.brokers });
+    },
   });
-  pairing = link;
+  if (cancelPairing !== cancel) return link.close();
+  pending.link = link;
   link.broadcast("hello", hello);
-  const retry = setInterval(() => link.broadcast("hello", hello), 1500);
-  const giveUp = setTimeout(() => {
-    clearInterval(retry);
-    if (welcomed || pairing !== link) return;
-    link.close();
-    pairing = null;
-    set({ phase: "off", error: "The stage did not answer. That QR code may already have been used: press P on the stage for a new one, then scan again." });
+  pending.retry = setInterval(() => link.broadcast("hello", hello), 1500);
+  pending.giveUp = setTimeout(() => {
+    cancel();
+    set({ phase: "off", error: mode === "local"
+      ? "The stage did not answer. Choose Present from this computer on the stage again."
+      : "The stage did not answer. That QR code may already have been used. Press P on the stage for a new one, then scan again." });
   }, 20000);
 }
 
@@ -235,7 +242,7 @@ function onMessage(s: Session, e: Envelope) {
       if (!fromStage) return;
       stopPresenting(false);
       writeJson(SAVED, null);
-      notify("Another device took over the stage.");
+      notify(isObj(d) && d.reason === "ended" ? "The stage ended the presentation." : "Another device took over the stage.");
       break;
   }
 }
@@ -244,7 +251,8 @@ function sendSnapshot(s: Session) {
   if (!s.nonce) return;
   // a snapshot supersedes anything still queued
   outbox = [];
-  const snap = buildSnapshot(s.nonce);
+  // A resync (including a projector reload) must not reveal work prepared on Hold.
+  const snap = held ? { ...held, nonce: s.nonce, stage: useWorkspace.getState().stage } : buildSnapshot(s.nonce);
   if (snap) s.link.send("snap", snap);
 }
 
@@ -253,15 +261,23 @@ export function stopPresenting(tell = true) {
   const s = session;
   session = null;
   if (s) {
-    if (tell) s.link.send("bye");
+    if (tell) s.link?.send("bye");
     s.timers.forEach(clearInterval);
     const link = s.link;
     // give the goodbye a moment to leave
-    setTimeout(() => link.close(), tell ? 600 : 0);
+    if (link) setTimeout(() => link.close(), tell ? 600 : 0);
   }
-  if (tell) writeJson(SAVED, null);
-  pairing?.close();
-  pairing = null;
+  if (tell) {
+    writeJson(SAVED, null);
+    const { stage } = useWorkspace.getState();
+    if (stage.blank) useWorkspace.setState({ stage: { ...stage, blank: false } });
+  }
+  cancelPairing?.();
+  held = null;
+  if (camTimer) clearTimeout(camTimer);
+  if (flushTimer) clearTimeout(flushTimer);
+  camTimer = flushTimer = null;
+  camPending = null;
   offered = null;
   setMirror(null);
   releaseWake?.();
@@ -319,7 +335,7 @@ const mirror: Mirror = {
       camTimer = null;
       const p = camPending;
       camPending = null;
-      if (!p || !session?.ready) return;
+      if (!p || !session?.ready || get().hold) return;
       camLast = Date.now();
       session.link.send("cam", p, true);
     }, wait);
@@ -330,6 +346,12 @@ const mirror: Mirror = {
 
 export function setHold(hold: boolean) {
   if (get().hold === hold) return;
+  held = hold ? buildSnapshot(session?.nonce ?? "") : null;
+  // A phone reload loses the in-memory snapshot. Do not automatically publish
+  // its autosaved draft to the room on a fresh page load.
+  if (session?.link.mode === "relay") {
+    writeJson(SAVED, hold ? null : { secret: toBase64Url(session.secret), at: Date.now() });
+  }
   set({ hold });
   // back from a hold: the stage catches up in one step
   if (!hold && session?.ready) sendSnapshot(session);

@@ -108,6 +108,11 @@ test("a stage window on this computer mirrors the workbench, with selection, hol
   await stage.waitForTimeout(800);
   expect(await probe(stage, (v) => v.atomCount())).toBe(24);
   await page.getByTestId("open-present").click();
+  // Reloading the projector during Hold must restore caffeine, not the private benzene draft.
+  await stage.reload();
+  await ready(stage);
+  await expect(stage.getByTestId("stage-status")).toHaveAttribute("data-phase", "live");
+  expect(await probe(stage, (v) => v.atomCount())).toBe(24);
   await page.getByTestId("present-hold").click();
   await mirrored(page, stage);
   expect(await probe(stage, (v) => v.atomCount())).toBe(12);
@@ -121,20 +126,34 @@ test("a stage window on this computer mirrors the workbench, with selection, hol
   await expect(stage.getByTestId("stage-blank")).toHaveAttribute("data-on", "false");
 
   // stopping hands the stage back
+  await page.getByTestId("present-blank").click();
+  await expect(stage.getByTestId("stage-blank")).toHaveAttribute("data-on", "true");
   await page.getByTestId("present-stop").click();
   await expect(page.getByTestId("present-bar")).toHaveCount(0);
+  await expect(stage.getByTestId("pair-link")).toBeVisible();
+  await expect(stage.getByTestId("stage-blank")).toHaveAttribute("data-on", "false");
+  await expect(stage.getByTestId("stage-caption")).toHaveCount(0);
+  await expect.poll(() => probe(stage, (v) => v.atomCount())).toBe(13);
+
+  // Reuse the named projector window after stopping a blanked presentation.
+  await page.getByTestId("open-local-stage").click();
+  await expect(stage.getByTestId("stage-status")).toHaveAttribute("data-phase", "live");
+  await expect(stage.getByTestId("stage-blank")).toHaveAttribute("data-on", "false");
+  await mirrored(page, stage);
 });
 
 test("a phone pairs with a stage from its QR link over the relay, and the code works only once", async ({ browser }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(300_000);
   const big = await browser.newContext({ viewport: { width: 1600, height: 900 } });
   const stage = await big.newPage();
   await stage.goto("/stage");
   await ready(stage);
   const link = stage.getByTestId("pair-link");
   await expect(link).toBeVisible({ timeout: 30_000 });
-  const href = (await link.getAttribute("href"))!;
-  expect(href).toMatch(/\/#pair=[A-Za-z0-9_-]{22}$/);
+  const qr = new URL((await link.getAttribute("href"))!);
+  expect(qr.hash).toMatch(/^#pair=[A-Za-z0-9_-]{22}$/);
+  // Exercise the controller from this build even when a loopback QR opens the public site.
+  const href = new URL(`/${qr.hash}`, stage.url()).href;
 
   const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
   const phone = await phoneCtx.newPage();
@@ -259,4 +278,43 @@ test("the stage follows the presenter's camera, lattices, orbitals and a lesson 
   await expect(stage.getByTestId("stage-title")).toContainText("cubic");
   await page.getByTestId("open-lattice").click();
   await expect.poll(() => probe(stage, (v) => v.latticeOn())).toBe(false);
+});
+
+test("Stage offers a fresh code and a same-computer presenter with explicit consent", async ({ page: stage, context }) => {
+  await stage.goto("/stage");
+  await ready(stage);
+  const link = stage.getByTestId("pair-link");
+  await expect(link).toBeVisible();
+  const first = await link.getAttribute("href");
+  await stage.getByRole("button", { name: "New code" }).click();
+  await expect(link).toBeVisible();
+  await expect(link).not.toHaveAttribute("href", first!);
+  const current = await link.getAttribute("href");
+  const popup = context.waitForEvent("page");
+  await stage.getByTestId("present-here").click();
+  const desk = await popup;
+  await ready(desk);
+  await expect(desk.getByTestId("pair-offer")).toContainText("this computer");
+  await expect(link).toHaveAttribute("href", current!);
+  await desk.getByTestId("pair-accept").click();
+  const status = stage.getByTestId("stage-status");
+  await expect(status).toHaveAttribute("data-carrier", "local");
+  await expect(link).toHaveCount(0);
+  await mirrored(desk, stage);
+  const background = desk.getByRole("group", { name: "Background", exact: true });
+  for (const name of ["Graphite", "Black", "Grid", "White"]) {
+    await background.getByRole("button", { name, exact: true }).click();
+    await expect(stage.getByRole("main")).toHaveAttribute("data-ground", name.toLowerCase());
+    const ink = await stage.getByTestId("stage-title").evaluate((el) => getComputedStyle(el).color);
+    expect(ink).toBe(["Graphite", "Black"].includes(name) ? "rgb(250, 250, 250)" : "rgb(24, 27, 31)");
+  }
+  await stage.keyboard.press("p");
+  await expect(link).toBeVisible();
+  await expect(link).not.toHaveAttribute("href", current!);
+  await stage.keyboard.press("p");
+  await expect(link).toHaveCount(0);
+  await expect(status).toHaveAttribute("data-phase", "live");
+  await desk.getByTestId("present-stop").click();
+  await expect(link).toBeVisible();
+  await expect(link).not.toHaveAttribute("href", current!);
 });

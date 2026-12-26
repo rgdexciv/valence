@@ -58,6 +58,7 @@ export function PresentPanel() {
 // ---------------------------------------------------------------- connection
 
 function Connection() {
+  const local = usePresent((s) => s.local);
   const phase = usePresent((s) => s.phase);
   const carrier = usePresent((s) => s.carrier);
   const rtt = usePresent((s) => s.rtt);
@@ -71,7 +72,7 @@ function Connection() {
     return (
       <Section title="Big screen">
         <div data-testid="pair-offer">
-          <p className="text-[13px] leading-snug text-ink">Connect to the screen you just scanned?</p>
+          <p className="text-[13px] leading-snug text-ink">{local ? "Connect to the stage on this computer?" : "Connect to the screen you just scanned?"}</p>
           <p className="mt-1 text-[12.5px] leading-snug text-ink-3">Everything on this workbench, including the molecule open now, will show on that screen until you stop.</p>
           <div className="mt-2.5 flex gap-1.5">
             <button className="ctl ctl-solid flex-1" onClick={acceptPairing} data-testid="pair-accept">
@@ -249,8 +250,10 @@ function OnScreen() {
             value={st.ground}
             onChange={(v) => set({ ground: v })}
             options={[
+              { id: "white", label: "White" },
+              { id: "grid", label: "Grid" },
+              { id: "graphite", label: "Graphite" },
               { id: "black", label: "Black" },
-              { id: "graphite", label: "Graphite (projectors)" },
             ]}
           />
         </div>

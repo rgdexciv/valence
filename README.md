@@ -96,22 +96,27 @@ Teach from your phone while the class watches the big screen.
 
 1. On the computer connected to the screen or projector, open `/stage` on the live site
    (https://valence-rho-eight.vercel.app/stage). It shows a QR code.
-2. Scan it with your phone. The phone opens the full workbench and becomes the controller.
+2. Scan with your phone’s camera, open the link and tap **Connect**. The first device to
+   connect controls the display, so pair before projecting the code to the class.
 3. Everything you do on the phone (drawing, folding, twisting, curly arrows, orbitals,
    lattices, selecting an atom) happens on the stage too, re-framed for its wide screen.
 
-Presenting from one computer to a second screen works without a phone: **Present → Open a
-stage window**, then drag that window to the projector.
+Choose **Stop** on the phone to clear the lesson and issue a fresh code. If the controller
+disconnects, Stage keeps the last view. Choose **End session** on Stage to start over.
+
+To teach without a phone, choose **Present from this computer** on Stage and **Connect**
+in the new workbench tab. You can also open **Present → Open a stage window** from an
+existing workbench and drag the new window to the projector.
 
 What the presenter controls (Present panel, and the bar at the top while live):
 
-- **Hold** freezes the stage while you prepare the next molecule; releasing it catches the
-  stage up in one step. **Blank** fades it to black.
+- **Hold** keeps the current molecule on Stage while you prepare another one, even if the
+  projector reloads. Release Hold to show your changes. **Blank** fades the screen to black.
 - **Stage camera**: follow your view, auto-frame, or turntable.
 - **On the screen**: name and formula, live readout (energy, point group, dipole, orbital),
   selection details, a spotlight on the selected atom, element labels, R/S and E/Z labels,
   narrated mechanisms (curly arrows are replayed with the leaving group's arrow), scale bar,
-  text size, and a graphite background for washed-out projectors.
+  text size, and a choice of White, Grid, Graphite or Black backgrounds.
 - **Caption**: one line for the room.
 - **Lesson**: a deck of molecules, each kept with its exact geometry, view and caption,
   stepped through with Next and Previous. It lives on the phone.
