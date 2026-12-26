@@ -330,7 +330,7 @@ export async function boot(container: HTMLElement, tagLayer: HTMLElement, overla
   scene = mine;
   const s = get();
   mine.setArmed(s.armed);
-  if (stage) mine.setPassive(true);
+  if (stage) mine.setPassive();
   mine.reportCamera(mirror !== null);
   set({ elements: mine.elements, custom, library });
   stageZ.clear();
@@ -934,6 +934,7 @@ export function stageAct(k: string, d: Record<string, unknown>) {
 export function applyStage(stage: StageSettings) {
   set({ stage });
   if (!scene) return;
+  scene.setStageSurface(stage.ground);
   scene.setTurntable(stage.camera === "turntable", stage.spin);
   // frame the molecule in the space the overlays leave free
   scene.setInsets(stage.title ? 0.16 : 0.07, stage.captionOn && stage.caption.trim() ? 0.25 : stage.readout ? 0.15 : 0.07, stage.details ? 0.1 : 0.05);

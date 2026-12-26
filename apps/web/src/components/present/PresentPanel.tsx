@@ -249,8 +249,10 @@ function OnScreen() {
             value={st.ground}
             onChange={(v) => set({ ground: v })}
             options={[
+              { id: "white", label: "White" },
+              { id: "grid", label: "Grid" },
+              { id: "graphite", label: "Graphite" },
               { id: "black", label: "Black" },
-              { id: "graphite", label: "Graphite (projectors)" },
             ]}
           />
         </div>

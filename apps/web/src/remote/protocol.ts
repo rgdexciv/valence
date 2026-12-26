@@ -36,8 +36,8 @@ export interface StageSettings {
   size: number;
   /** Fade the stage to black. */
   blank: boolean;
-  /** Stage background: pure black, or graphite for washed-out projectors. */
-  ground: "black" | "graphite";
+  /** Stage background: plain paper, calibrated grid or a dark projection surface. */
+  ground: "white" | "grid" | "black" | "graphite";
 }
 
 export const DEFAULT_STAGE: StageSettings = {
@@ -55,7 +55,7 @@ export const DEFAULT_STAGE: StageSettings = {
   captionOn: false,
   size: 1,
   blank: false,
-  ground: "black",
+  ground: "white",
 };
 
 /** Camera pose relative to the framed view, so a portrait phone can steer a landscape stage. */
@@ -210,7 +210,7 @@ export function parseStagePatch(v: unknown): Partial<StageSettings> {
   if (v.labels === "off" || v.labels === "hetero" || v.labels === "heavy" || v.labels === "all") out.labels = v.labels;
   if (isStr(v.caption, 280)) out.caption = v.caption;
   if (isInt(v.size, 0, 3)) out.size = v.size;
-  if (v.ground === "black" || v.ground === "graphite") out.ground = v.ground;
+  if (v.ground === "white" || v.ground === "grid" || v.ground === "black" || v.ground === "graphite") out.ground = v.ground;
   return out;
 }
 

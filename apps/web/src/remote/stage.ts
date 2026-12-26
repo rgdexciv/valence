@@ -37,7 +37,7 @@ export const useStage = create<StageState>(() => ({
   local: false,
 }));
 
-export const PREVIEW = { ...DEFAULT_STAGE, camera: "turntable", spin: 0.7 } as const;
+export const PREVIEW = { ...DEFAULT_STAGE, ground: "grid", camera: "turntable", spin: 0.7 } as const;
 const set = useStage.setState;
 const SAVED = "valence-stage-session";
 
