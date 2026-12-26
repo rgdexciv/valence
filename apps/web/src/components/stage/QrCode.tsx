@@ -6,7 +6,7 @@ import { encode } from "uqr";
 /** A QR code as one SVG path, dark on white. */
 export function QrCode({ value, label, className }: { value: string; label: string; className?: string }) {
   const { d, size } = useMemo(() => {
-    const qr = encode(value, { ecc: "M", border: 0 });
+    const qr = encode(value, { ecc: "M", border: 4 });
     let path = "";
     qr.data.forEach((row, y) => {
       let x = 0;
@@ -25,6 +25,7 @@ export function QrCode({ value, label, className }: { value: string; label: stri
   }, [value]);
   return (
     <svg viewBox={`0 0 ${size} ${size}`} className={className} role="img" aria-label={label} shapeRendering="crispEdges">
+      <rect width={size} height={size} fill="#fff" />
       <path d={d} fill="#000000" />
     </svg>
   );
