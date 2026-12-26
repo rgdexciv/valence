@@ -2,15 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Viewport } from "@/canvas/Viewport";
-import { DEFAULT_STAGE } from "@/remote/protocol";
-import { stageFrame, startStage, togglePairing, useStage } from "@/remote/stage";
+import { PREVIEW, stageFrame, startStage, stopStage, togglePairing, useStage } from "@/remote/stage";
 import { applyStage, useWorkspace } from "@/store/workspace";
 import { Formula, Mark, PointGroup } from "../ui";
 import { QrCode } from "./QrCode";
 
 // This window is a stage from the moment its code loads, before the kernel boots: no autosave,
 // no local custom elements, a passive canvas. Until a phone connects the molecule turns slowly.
-useWorkspace.setState({ role: "stage", stage: { ...DEFAULT_STAGE, camera: "turntable", spin: 0.7 } });
+useWorkspace.setState({ role: "stage", stage: PREVIEW });
 
 const LIVE_URL = "https://valence-rho-eight.vercel.app/stage";
 
@@ -32,6 +31,13 @@ export default function Stage() {
     if (!ready) return;
     applyStage(useWorkspace.getState().stage);
     startStage();
+    window.addEventListener("pagehide", stopStage);
+    window.addEventListener("pageshow", startStage);
+    return () => {
+      window.removeEventListener("pagehide", stopStage);
+      window.removeEventListener("pageshow", startStage);
+      stopStage();
+    };
   }, [ready]);
 
   useEffect(() => {
@@ -45,6 +51,7 @@ export default function Stage() {
           togglePairing();
           break;
         case "b": {
+          if (!["live", "offline"].includes(useStage.getState().phase)) return;
           const s = useWorkspace.getState().stage;
           applyStage({ ...s, blank: !s.blank });
           break;
@@ -81,7 +88,7 @@ export default function Stage() {
       {presenting ? <Overlays /> : <Pairing />}
       {presenting && <CornerCode />}
       <Status />
-      <div className="st-blank" data-on={blank} aria-hidden={!blank} data-testid="stage-blank">
+      <div className="st-blank" data-on={presenting && blank} aria-hidden={!blank} data-testid="stage-blank">
         <div className="opacity-25">
           <Mark size={40} />
         </div>

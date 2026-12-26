@@ -7,11 +7,11 @@
 // pair takes over and the previous one is told to stop.
 
 import { create } from "zustand";
-import { getScene, notify, stageAct, stageFollow, stageOp, stageRest, stageSnapshot, tryRest } from "@/store/workspace";
+import { applyStage, getScene, loadSmiles, setView, toggleDipole, useWorkspace, notify, stageAct, stageFollow, stageOp, stageRest, stageSnapshot, tryRest } from "@/store/workspace";
 import { fromBase64Url, randomBytes, randomId, textToFloats, toBase64Url } from "./bytes";
 import { keepAwake, readJson, writeJson } from "./device";
 import { type Carrier, type Envelope, Link } from "./link";
-import { VIEWS, isInt, isNum, isObj, isStr, parseCustom, parsePose, parseSelection, parseSnapshot, parseStagePatch, parseTitle, validOp } from "./protocol";
+import { DEFAULT_STAGE, VIEWS, isInt, isNum, isObj, isStr, parseCustom, parsePose, parseSelection, parseSnapshot, parseStagePatch, parseTitle, validOp } from "./protocol";
 
 export type StagePhase = "starting" | "pairing" | "connecting" | "live" | "offline";
 
@@ -37,6 +37,7 @@ export const useStage = create<StageState>(() => ({
   local: false,
 }));
 
+export const PREVIEW = { ...DEFAULT_STAGE, camera: "turntable", spin: 0.7 } as const;
 const set = useStage.setState;
 const SAVED = "valence-stage-session";
 
@@ -64,23 +65,29 @@ let session: Session | null = null;
 let timers: ReturnType<typeof setInterval>[] = [];
 let releaseWake: (() => void) | null = null;
 let started = false;
+let pairingVersion = 0;
+let retryCode: ReturnType<typeof setTimeout> | undefined;
 
 export function startStage() {
   if (started) return;
   started = true;
   releaseWake = keepAwake();
   const host = window.location.hostname;
-  set({ unreachable: host === "localhost" || host === "127.0.0.1" || host === "[::1]" });
+  set({ ...useStage.getInitialState(), unreachable: host === "localhost" || host === "127.0.0.1" || host === "[::1]" });
 
   const local = /(?:^#|&)local=([A-Za-z0-9_-]{22,})/.exec(window.location.hash)?.[1];
   if (local) {
-    // opened by a workbench in this same browser: no QR code, no network
     history.replaceState(null, "", window.location.pathname);
-    set({ local: true, phase: "connecting" });
-    void openSession(fromBase64Url(local), null, "local");
+    writeJson(SAVED, { secret: local, local: true }, "session");
+  }
+  const saved = readJson<{ secret: string; device?: string; local?: boolean }>(SAVED, "session");
+  const key = local ?? saved?.secret;
+  if (key) {
+    // Give the existing presenter a chance to reconnect before advertising another code.
+    const sameBrowser = !!local || !!saved?.local;
+    set({ local: sameBrowser, phase: "connecting" });
+    void openSession(fromBase64Url(key), saved?.device ?? null, sameBrowser ? "local" : "relay");
   } else {
-    const saved = readJson<{ secret: string; device: string }>(SAVED, "session");
-    if (saved?.secret) void openSession(fromBase64Url(saved.secret), saved.device ?? null, "relay");
     void openPairing();
   }
 
@@ -94,15 +101,14 @@ export function startStage() {
       if (quiet > 12000 && phase === "live") set({ phase: "offline" });
     }, 250),
   );
-  window.addEventListener("pagehide", stopStage);
 }
 
 export function stopStage() {
   timers.forEach(clearInterval);
   timers = [];
-  pairing?.link.close();
-  pairing = null;
-  session?.link.close();
+  clearTimeout(retryCode);
+  closePairing();
+  session?.link?.close();
   session = null;
   releaseWake?.();
   releaseWake = null;
@@ -111,27 +117,35 @@ export function stopStage() {
 
 /** Show a fresh pairing code (key P). The current controller keeps control until another pairs. */
 export async function openPairing() {
-  pairing?.link.close();
+  if (!started) return;
+  closePairing();
+  const version = pairingVersion;
   const secret = randomBytes(16);
   const p: Pairing = { link: null as unknown as Link, welcomed: null };
   p.link = await Link.open(secret, "stage", "relay", {
     message: (e) => onPairingMessage(p, e),
     gap: () => {},
     status: (st) => {
-      if (!session?.peer) set({ carrier: st.carrier, brokers: st.brokers });
+      if (version === pairingVersion && !session?.peer) set({ carrier: st.carrier, brokers: st.brokers });
     },
   });
+  if (version !== pairingVersion) {
+    p.link.close();
+    return;
+  }
   pairing = p;
   const url = `${window.location.origin}/#pair=${toBase64Url(secret)}`;
-  set({ pairUrl: url, ...(session?.peer ? {} : { phase: "pairing" }) });
+  set({ pairUrl: url, ...(session?.peer ? {} : { phase: "pairing", local: false }) });
 }
 
 function closePairing() {
+  pairingVersion++;
   const p = pairing;
   pairing = null;
   set({ pairUrl: null });
   // the code is spent; the link stays a few seconds so a lost welcome can be sent again
-  if (p) setTimeout(() => p.link.close(), 6000);
+  if (p?.welcomed) setTimeout(() => p.link.close(), 6000);
+  else p?.link.close();
 }
 
 function onPairingMessage(p: Pairing, e: Envelope) {
@@ -142,32 +156,36 @@ function onPairingMessage(p: Pairing, e: Envelope) {
     if (p.welcomed.dev === d.dev) p.link.sendTo(e.i, "welcome", { s: p.welcomed.s });
     return;
   }
+  if (pairing !== p) return;
   const secret = randomBytes(16);
   p.welcomed = { dev: d.dev, s: toBase64Url(secret) };
   p.link.sendTo(e.i, "welcome", { s: p.welcomed.s });
-  if (pairing === p) closePairing();
-  else setTimeout(() => p.link.close(), 6000);
+  closePairing();
   // the previous controller, if any, is told to stop
   if (session) {
     if (session.peer) session.link.send("bye", { reason: "replaced" });
     const old = session.link;
-    setTimeout(() => old.close(), 1500);
+    setTimeout(() => old?.close(), 1500);
     session = null;
   }
   void openSession(secret, d.dev, "relay");
-  set({ phase: "connecting", controller: d.name });
+  set({ phase: "connecting", local: false, controller: d.name });
 }
 
 async function openSession(secret: Uint8Array, device: string | null, mode: "relay" | "local") {
   const s: Session = { secret, link: null as unknown as Link, device, peer: null, nonces: new Map(), lastSeen: 0, directTries: 0 };
   session = s;
+  clearTimeout(retryCode);
+  retryCode = setTimeout(() => {
+    if (session === s && !s.peer && !pairing) void openPairing();
+  }, 12000);
   s.link = await Link.open(secret, "stage", mode, {
     message: (e) => onSessionMessage(s, e),
     gap: (sender) => {
       if (sender === s.peer) askForSnapshot(s);
     },
     status: (st) => {
-      if (session === s) set({ carrier: st.carrier, brokers: st.brokers });
+      if (session === s && (!pairing || s.peer)) set({ carrier: st.carrier, brokers: st.brokers });
       // a direct channel that dropped is offered again, a few times
       if (session === s && mode === "relay" && st.carrier === "relay" && s.peer && s.directTries < 4) {
         s.directTries++;
@@ -209,7 +227,7 @@ function onSessionMessage(s: Session, e: Envelope) {
     // the session key was handed to one device; anything else holding it is ignored
     if (s.device && d.dev !== s.device) return;
     s.device = d.dev;
-    if (useStage.getState().local === false) writeJson(SAVED, { secret: toBase64Url(s.secret), device: s.device }, "session");
+    writeJson(SAVED, { secret: toBase64Url(s.secret), device: s.device, local: s.link.mode === "local" }, "session");
     set({ controller: d.name });
     // a replayed hello only earns a nonce for a link that is gone; it cannot unseat the controller
     const nonce = randomId(12);
@@ -236,8 +254,9 @@ function onSessionMessage(s: Session, e: Envelope) {
       return;
     }
     const first = useStage.getState().phase !== "live";
-    set({ phase: "live" });
-    if (pairing && first) closePairing();
+    clearTimeout(retryCode);
+    set({ phase: "live", local: s.link.mode === "local", ...s.link.status });
+    if (first) closePairing();
     if (first && s.link.mode === "relay") {
       s.directTries = 0;
       setTimeout(() => {
@@ -276,8 +295,13 @@ function endSession(s: Session) {
   session = null;
   s.link.close();
   writeJson(SAVED, null, "session");
-  set({ phase: "pairing", controller: null, carrier: "none" });
-  if (!useStage.getState().local) void openPairing();
+  // Never leave a student's screen blank or expose the previous lesson behind a new code.
+  applyStage(PREVIEW);
+  if (useWorkspace.getState().showDipole) toggleDipole();
+  setView("sticks");
+  loadSmiles("C1CCOC1", true, { name: "Tetrahydrofuran", formula: "C4H8O" });
+  set({ phase: "pairing", local: false, controller: null, carrier: "none", brokers: 0 });
+  void openPairing();
 }
 
 function applyBatch(s: Session, items: unknown[]) {
