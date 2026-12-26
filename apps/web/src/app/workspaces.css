@@ -307,6 +307,7 @@
   height: 22px;
   font: 500 11px var(--font-mono);
 }
+.ruler-pointer { position: absolute; inset: 0; }
 .ruler-pointer::before, .ruler-pointer::after {
   content: "";
   position: absolute;

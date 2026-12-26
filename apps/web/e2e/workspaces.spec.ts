@@ -19,6 +19,7 @@ test("one model supports measurement from the diagram, table and canvas", async 
   await expect(button("C1")).toHaveAttribute("aria-pressed", "true");
   await button("C2").click();
   await expect(page.locator(".reading strong")).toHaveText(/1\.5\d\d Å/);
+  await expect(page.locator(".measure-result")).toContainText(await page.locator(".reading strong").innerText());
   await tool.selectOption("3");
   await button("C1").click();
   await button("Select C2").click();
@@ -27,9 +28,24 @@ test("one model supports measurement from the diagram, table and canvas", async 
   const angle = await page.evaluate(() => window.__valence.angle(0, 1, 2));
   await expect(page.locator(".reading strong")).toHaveText(angle.toFixed(2) + "°");
   await expect(page.locator(".measure-pin:visible")).toHaveCount(3);
+  await expect(page.locator(".measure-result")).toContainText(angle.toFixed(2) + "°");
+  await expect(page.locator(".measure-names")).toHaveText("C1 – C2 – C3");
+  const arc = page.locator(".measure-arc");
+  await expect(arc).toHaveAttribute("d", /^M/);
+  const initial = await arc.getAttribute("d");
+  await button("Rotate model").click();
+  await expect.poll(() => arc.getAttribute("d")).not.toBe(initial);
+  await button("Rotate model").click();
+  await expect(page.locator(".measure-result")).toContainText(angle.toFixed(2) + "°");
   await tool.selectOption("4");
   for (const label of ["C1", "C2", "C3", "O4"]) await button(label).click();
   await expect(page.locator(".reading strong")).toHaveText(/-?\d+\.\d{2}°/);
+  await expect(page.locator(".measure-result")).toContainText("Dihedral");
+  await expect(page.locator(".measure-names")).toHaveText("C1 – C2 – C3 – O4");
+  await button("Display settings").click();
+  await page.getByLabel("Analysis annotations").uncheck();
+  await expect(page.locator(".measure-badge")).toBeHidden();
+  await button("Close Display").click();
   await page.getByLabel("Heavy only").check();
   await page.getByLabel("Decimal places").selectOption("5");
   const download = page.waitForEvent("download");
@@ -151,4 +167,51 @@ test("SMILES help opens on a phone without editing the model or capturing text s
   await smiles.fill("[Mg]");
   await smiles.press("g");
   await expect(page.getByRole("img", { name: "Scale bar" })).toHaveAttribute("data-graph", "true");
+});
+
+test("the probe distinguishes atoms from focus-plane points and remembers the rulers", async ({ page }) => {
+  await ready(page);
+  await page.getByRole("button", { name: "Analysis", exact: true }).click();
+  const strip = page.getByRole("group", { name: "Cursor coordinates in ångströms" });
+  const rulers = page.getByRole("img", { name: "Screen distances in ångströms at focus depth" });
+  await expect(rulers).toBeVisible();
+  const oxygen = page.getByRole("row").filter({ hasText: "Oxygen" });
+  const row = await oxygen.locator("td").allTextContents();
+  const p = await page.evaluate(() => window.__valence.project(3));
+  await page.mouse.move(p.x, p.y);
+  await expect(strip).toContainText("O4");
+  await expect(strip.locator("b")).toHaveText(row.slice(3, 6));
+  const empty = await page.evaluate(() => window.__valence.emptySpot());
+  await page.mouse.move(empty.x, empty.y);
+  await expect(strip).toContainText("Focus plane");
+  await expect(page.locator(".ruler-pointer")).toBeVisible();
+  await page.keyboard.press("r");
+  await expect(rulers).toBeHidden();
+  await expect(strip).toBeVisible();
+  await page.keyboard.press("c");
+  await expect(strip).toBeHidden();
+  await page.reload();
+  await expect(page.getByTestId("unfold")).toBeVisible();
+  await expect(rulers).toBeHidden();
+  await expect(strip).toBeHidden();
+  await page.keyboard.press("r");
+  await page.keyboard.press("c");
+  await expect(rulers).toBeVisible();
+  await expect(strip).toBeVisible();
+  await page.getByRole("button", { name: "Lecture", exact: true }).click();
+  await expect(strip).toBeHidden();
+  await expect(rulers).toBeHidden();
+});
+
+test.describe("touch coordinates", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test("a tap retains the selected atom coordinates after lifting the finger", async ({ page }) => {
+    await ready(page);
+    const p = await page.evaluate(() => window.__valence.project(3));
+    await page.touchscreen.tap(p.x, p.y);
+    const strip = page.locator(".coordinate-strip");
+    await expect(strip).toContainText("O4");
+    await expect(strip.locator("b")).toHaveCount(3);
+    await expect(strip).toBeInViewport({ ratio: 1 });
+  });
 });
